@@ -274,6 +274,11 @@ const DICT = {
     'form.mine': 'Moja wersja',
     'form.theirs': 'Aktualna',
     'form.menuHead': 'Formularze',
+    'form.steps': 'Kroki formularza',
+    'form.stepNext': 'Dalej',
+    'form.stepBack': 'Wstecz',
+    'form.stepChecking': 'Sprawdzam krok…',
+    'form.readOnlyNote': 'Tylko do odczytu – ten rekord możesz przeglądać, ale nie zmienić.',
   },
   en: {
     'app.title': 'Alive · micro-CRM',
@@ -544,6 +549,11 @@ const DICT = {
     'form.mine': 'Mine',
     'form.theirs': 'Current',
     'form.menuHead': 'Forms',
+    'form.steps': 'Form steps',
+    'form.stepNext': 'Next',
+    'form.stepBack': 'Back',
+    'form.stepChecking': 'Checking the step…',
+    'form.readOnlyNote': 'Read only – you can view this record but not change it.',
   },
 };
 

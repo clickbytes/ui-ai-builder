@@ -85,6 +85,18 @@
 .fm-conflict table td, .fm-conflict table th { vertical-align: middle; }
 .fm-choice { display: inline-flex; align-items: center; gap: 4px; margin-right: 14px; font-size: 13.5px; cursor: pointer; }
 
+/* wizard steps: the step bar, the summary (last step) and the read-only note */
+.fm-steps { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0 0 14px; padding: 0; }
+.fm-step { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--muted); background: var(--panel); }
+.fm-step-no { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--bg); font-weight: 700; font-size: 12px; }
+.fm-step.done { color: var(--text); }
+.fm-step.done .fm-step-no { background: #e7f6ec; color: var(--ok); }
+.fm-step.current { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.fm-step.current .fm-step-no { background: var(--accent); color: #fff; }
+.fm-summary { margin-top: 18px; padding-top: 6px; border-top: 1px solid var(--line); }
+.fm-summary h3 { margin: 0 0 10px; font-size: 16px; }
+.fm-readonly { margin: 0 0 12px; }
+
 /* entry points: row ⋯ items, banner create buttons, menu forms */
 .fm-pop-icon { display: inline-flex; align-items: center; vertical-align: middle; margin-right: 6px; color: var(--accent); }
 .fm-pop-icon svg { width: 16px; height: 16px; }

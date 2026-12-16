@@ -1,8 +1,11 @@
-// Form dialog (N7 of docs/FORMS-PLAN.md): one native <dialog> over an aggregate, the FormSpec from
+// Form dialog (N7 of docs/FORMS-PLAN.md, N10u steps): one native <dialog> over an aggregate, the FormSpec from
 // GET /api/forms/{id}/load. Live rules run here through forms-expr.js for instant feedback; the server recomputes
 // everything and is the only authority on submit. Flow: edit -> (paste and fill) -> Save -> preview (diff) -> confirm ->
-// submit. 422 marks fields; 409 opens the conflict screen (mine vs theirs per field, then Save again).
-// Steps: form.steps is not used yet; every section is one page (extension point: pageSections, N10u adds forms-steps.js).
+// submit. With form.steps: one step per page (forms-steps.js); Next checks the step on the server; the last visible
+// step is the summary (its sections and the diff) and submits. 422 marks fields and jumps to their step; 409 opens the
+// conflict screen. A read-only record (load: readOnly) opens with no Save and no paste-and-fill.
+// Preview and submit send every loaded row with _original: its fields as the load returned them (for the server's
+// field-level merge). _original is built from the snapshot of the load, never shown and never kept in the values.
 import { api, h, ApiError, friendlyError, toast } from './core.js';
 import { t, pick, getLang } from './i18n.js';
 import { icon } from './tiles-faces.js';
@@ -10,10 +13,14 @@ import {
   pathOf, splitPath, isEmptyValue, fieldShell, makeInput, typeOf, fromInput, toInput, setMsg,
   lockInput, suggestionStrip,
 } from './forms-fields.js';
+import {
+  stepsOf, sectionsOfStep, stepOfSection, stepBar, checkStepOnServer, nextVisible, prevVisible,
+} from './forms-steps.js';
 
 const MAX_ROWS = 50;     // FormLimits.SubListRows
 const EVAL_MS = 150;     // live rules, debounced
 const COMMAND_MS = 400;  // on-change commands, debounced
+const SYSTEM_KEYS = new Set(['_id', '_version', '_original', '_delete']);
 
 // forms-expr.js is agent A's module (same semantics as the server). Until it loads, every rule takes its default:
 // visible, not required, not read-only, computed values keep what the user typed, every value is valid.
@@ -24,9 +31,8 @@ const STUB = {
   checkRule: (...args) => true,
   ruleMessage: (...args) => '',
 };
-let X = STUB;
+let X = STUB; // (the stub takes any arguments, as the real module does)
 let exprLoad = null;
-// (the stub takes any arguments, as the real module does)
 const loadExpr = () => {
   if (!exprLoad) exprLoad = import('./forms-expr.js').then((m) => { X = m; return m; }).catch(() => STUB);
   return exprLoad;
@@ -50,6 +56,8 @@ function compile(json) {
 const enc = (v) => encodeURIComponent(v);
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
+const isWizard = (ctx) => stepsOf(ctx.form).length > 0;
+const isSummary = (ctx) => nextVisible(ctx.visibleSteps || [], ctx.wizard?.step ?? -1) == null;
 
 let active = null; // the one open form dialog
 
@@ -64,8 +72,8 @@ export async function openFormDialog({ id, rowId = null, onSaved = () => {} }) {
     h('span', { class: 'tile-icon', 'aria-hidden': 'true' }),
     h('h2', {}, ''),
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': t('common.close'), title: t('common.close'), onclick: () => dlg.close() }, '✕'));
-  const body = h('div', { class: 'dlg-body fm-body' }, h('div', { class: 'notice busy' }, t('app.loading')));
-  const inner = h('div', { class: 'dlg-inner' }, head, body);
+  const loading = h('div', { class: 'dlg-body fm-body' }, h('div', { class: 'notice busy' }, t('app.loading')));
+  const inner = h('div', { class: 'dlg-inner' }, head, loading);
   const dlg = h('dialog', { class: 'tile-dialog form-dialog' }, inner);
   dlg.addEventListener('close', () => {
     dlg.remove();
@@ -73,12 +81,14 @@ export async function openFormDialog({ id, rowId = null, onSaved = () => {} }) {
   });
   document.body.append(dlg);
   const ctx = {
-    id, rowId, onSaved, dlg, inner, head, body, foot: null, mode: 'edit',
-    form: null, today: null, fieldStates: {}, values: {}, partByName: new Map(),
+    id, rowId, onSaved, dlg, inner, head, body: loading, foot: null, mode: 'edit', readOnly: false,
+    form: null, today: null, fieldStates: {}, values: {}, loaded: new Map(), partByName: new Map(),
     fields: new Map(), sections: [], subs: new Map(), changeCmds: new Map(),
-    serverErrors: new Map(), suggestions: new Map(), cmdSeq: new Map(), cmdTimers: new Map(),
+    serverErrors: new Map(), serverNotices: [], suggestions: new Map(), cmdSeq: new Map(), cmdTimers: new Map(),
     cmdOut: null, checksBox: null, notices: null, fillMsg: null, pasteText: '',
-    blocking: false, evalTimer: null, busy: false, diff: null, conflicts: null, mineValues: null, choices: new Map(),
+    stepBox: null, summaryBox: null, wizard: null, visibleSteps: null,
+    errors: new Map(), blocking: false, fieldBlocking: false,
+    evalTimer: null, busy: false, diff: null, diffJson: null, conflicts: null, mineValues: null, choices: new Map(),
   };
   active = ctx;
   dlg.showModal();
@@ -93,7 +103,7 @@ export async function openFormDialog({ id, rowId = null, onSaved = () => {} }) {
   } catch (e) {
     console.error('forms: could not open the form', e);
     if (!dlg.isConnected) return;
-    body.replaceChildren(h('div', { class: 'notice error' }, t('form.loadFailed'), ' ', friendlyError(e)));
+    loading.replaceChildren(h('div', { class: 'notice error' }, t('form.loadFailed'), ' ', friendlyError(e)));
   }
   return dlg;
 }
@@ -112,11 +122,13 @@ function loadUrl(ctx) {
   return `/api/forms/${enc(ctx.id)}/load${ctx.rowId == null ? '' : `?rowId=${enc(ctx.rowId)}`}`;
 }
 
-/** Takes a load answer {form, values, fieldStates, today}. Values are copied and every part gets its container. */
+/** Takes a load answer {form, values, fieldStates, today, readOnly}. Values are copied; _original comes from the snapshot. */
 function adopt(ctx, data) {
   ctx.form = data.form || {};
   ctx.today = data.today || null;
   ctx.fieldStates = data.fieldStates || {};
+  ctx.readOnly = data.readOnly === true;
+  ctx.loaded = snapshotLoaded(data.values);
   ctx.values = normalizeValues(ctx.form, data.values);
   ctx.partByName = new Map([['root', { name: 'root', kind: 'one' }]]);
   for (const p of ctx.form.parts || []) ctx.partByName.set(p.name, p);
@@ -127,6 +139,27 @@ function adopt(ctx, data) {
     if (!ctx.changeCmds.has(key)) ctx.changeCmds.set(key, []);
     ctx.changeCmds.get(key).push(c);
   }
+  ctx.wizard = null;
+  ctx.visibleSteps = null;
+}
+
+/**
+ * The load's field values per part and row id, as loaded (system keys left out). Sent back as _original with every
+ * loaded row on preview and submit. Rebuilt from each fresh load (see saveAgain).
+ */
+function snapshotLoaded(values) {
+  const out = new Map();
+  for (const [part, v] of Object.entries(values || {})) {
+    const byId = new Map();
+    for (const row of Array.isArray(v) ? v : [v]) {
+      if (!row || typeof row !== 'object' || row._id == null) continue;
+      const fields = {};
+      for (const [k, val] of Object.entries(row)) if (!SYSTEM_KEYS.has(k)) fields[k] = clone(val);
+      byId.set(row._id, fields);
+    }
+    out.set(part, byId);
+  }
+  return out;
 }
 
 function normalizeValues(form, values) {
@@ -140,8 +173,7 @@ function normalizeValues(form, values) {
 }
 
 function setTitle(ctx) {
-  const icons = ctx.head.querySelector('.tile-icon');
-  icons.replaceChildren(icon(ctx.form.icon));
+  ctx.head.querySelector('.tile-icon').replaceChildren(icon(ctx.form.icon));
   ctx.head.querySelector('h2').textContent = pick(ctx.form, 'title') || '';
 }
 
@@ -180,26 +212,41 @@ function ruleTrue(ctx, json, env, dflt) {
 
 // ---------- rendering ----------
 
-/** Builds the whole dialog body from the model (after load, a fill, a sub-list change, or a return from confirm). */
+/** Builds the whole dialog body from the model (after load, a step change, a fill, a sub-list change, a conflict). */
 function render(ctx) {
   if (ctx.mode === 'confirm') return renderConfirm(ctx);
   if (ctx.mode === 'conflict') return renderConflict(ctx);
+  const wizard = isWizard(ctx);
+  if (wizard) initWizard(ctx);
+  const summary = wizard && isSummary(ctx);
   ctx.fields = new Map();
   ctx.sections = [];
   ctx.subs = new Map();
   ctx.notices = h('div', { class: 'fm-notices' }, ...(ctx.serverNotices || []).map((m) => h('div', { class: 'notice error' }, String(m))));
   ctx.checksBox = h('div', { class: 'fm-checks' });
   ctx.cmdOut = h('div', { class: 'fm-cmd-out' });
+  ctx.stepBox = wizard ? stepBar(ctx.form, ctx.visibleSteps, ctx.wizard.step) : null;
+  ctx.summaryBox = summary && !ctx.readOnly
+    ? h('div', { class: 'fm-summary' }, h('h3', {}, t('form.diffTitle')), h('div', { class: 'notice busy' }, t('form.previewing')))
+    : null;
   const sections = h('div', { class: 'fm-sections' }, pageSections(ctx).map((sec) => sectionNode(ctx, sec)).filter(Boolean));
-  const commands = buttonCommands(ctx);
-  const body = h('div', { class: 'dlg-body fm-body' }, ctx.notices, pasteBox(ctx), sections, ctx.checksBox, commands, ctx.cmdOut);
-  const foot = h('div', { class: 'dlg-foot fm-foot' },
-    h('span', { class: 'muted fm-status', 'aria-live': 'polite' }),
-    h('span', { class: 'grow' }),
-    h('button', { type: 'button', onclick: () => ctx.dlg.close() }, t('common.cancel')),
-    h('button', { type: 'button', class: 'primary', onclick: () => onSave(ctx) }, t('form.save')));
-  paint(ctx, body, foot);
+  const body = h('div', { class: 'dlg-body fm-body' },
+    ctx.notices,
+    ctx.stepBox,
+    ctx.readOnly ? h('div', { class: 'notice warn fm-readonly' }, t('form.readOnlyNote')) : null,
+    !ctx.readOnly && !summary ? pasteBox(ctx) : null,
+    sections,
+    ctx.summaryBox,
+    ctx.checksBox,
+    buttonCommands(ctx),
+    ctx.cmdOut);
+  paint(ctx, body, wizard ? wizardFoot(ctx, summary) : defaultFoot(ctx));
+  // Server errors on fields that are not on this page (a check of another step) are listed at the top.
+  for (const [key, msg] of ctx.serverErrors) {
+    if (!ctx.fields.has(key)) ctx.notices.append(h('div', { class: 'notice error' }, String(msg)));
+  }
   evaluate(ctx);
+  if (ctx.summaryBox) loadDiff(ctx);
 }
 
 function paint(ctx, body, foot) {
@@ -208,8 +255,9 @@ function paint(ctx, body, foot) {
   ctx.inner.replaceChildren(ctx.head, body, foot);
 }
 
-/** Steps extension point (N10u): until forms-steps.js exists, every section is on one page. */
+/** The sections on the page: the current step's (a wizard), else all of them. */
 function pageSections(ctx) {
+  if (isWizard(ctx)) return sectionsOfStep(ctx.form, ctx.wizard.step);
   return Array.isArray(ctx.form.sections) ? ctx.form.sections : [];
 }
 
@@ -278,17 +326,18 @@ function rebuildSub(ctx, sub) {
     fields.map((f) => h('td', {}, fieldNode(ctx, sec, f, part, i, { compact: true }))),
     h('td', { class: 'fm-sub-actions' }, h('button', {
       type: 'button', class: 'small danger', title: t('form.removeRow'), 'aria-label': t('form.removeRow'),
+      disabled: ctx.readOnly,
       onclick: () => removeRow(ctx, sub, i),
     }, '✕'))));
   sub.box.replaceChildren(h('table', {}, h('thead', {}, headRow), h('tbody', {}, bodyRows)));
   if (!rows.length) sub.box.append(h('div', { class: 'muted small fm-sub-empty' }, t('form.rowsEmpty')));
   sub.count.textContent = `${rows.length}/${MAX_ROWS}`;
-  sub.add.disabled = rows.length >= MAX_ROWS;
+  sub.add.disabled = ctx.readOnly || rows.length >= MAX_ROWS;
 }
 
 function addRow(ctx, sub) {
   const rows = Array.isArray(ctx.values[sub.part.name]) ? ctx.values[sub.part.name] : (ctx.values[sub.part.name] = []);
-  if (visibleRows(ctx, sub.part.name).length >= MAX_ROWS) return;
+  if (ctx.readOnly || visibleRows(ctx, sub.part.name).length >= MAX_ROWS) return;
   const row = {};
   const index = rows.length;
   rows.push(row);
@@ -305,7 +354,7 @@ function addRow(ctx, sub) {
 /** An existing row is marked _delete (the server removes it); a new row is dropped. */
 function removeRow(ctx, sub, index) {
   const rows = ctx.values[sub.part.name];
-  if (!Array.isArray(rows) || !rows[index]) return;
+  if (ctx.readOnly || !Array.isArray(rows) || !rows[index]) return;
   if (rows[index]._id != null) rows[index]._delete = true;
   else {
     rows.splice(index, 1);
@@ -317,9 +366,197 @@ function removeRow(ctx, sub, index) {
 
 function buttonCommands(ctx) {
   const buttons = (ctx.form.commands || []).filter((c) => c.on === 'button').map((c) => h('button', {
-    type: 'button', class: 'small', onclick: () => runCommand(ctx, c, null),
+    type: 'button', class: 'small', disabled: ctx.readOnly, onclick: () => runCommand(ctx, c, null),
   }, pick(c, 'label') || c.name));
   return buttons.length ? h('div', { class: 'row fm-cmds' }, buttons) : null;
+}
+
+// ---------- footers ----------
+
+function footBase(ctx, buttons) {
+  return h('div', { class: 'dlg-foot fm-foot' },
+    h('span', { class: 'muted fm-status', 'aria-live': 'polite' }),
+    h('span', { class: 'grow' }),
+    buttons,
+    h('button', { type: 'button', onclick: () => ctx.dlg.close() }, ctx.readOnly ? t('common.close') : t('common.cancel')));
+}
+
+function defaultFoot(ctx) {
+  return footBase(ctx, ctx.readOnly ? [] : [h('button', { type: 'button', class: 'primary', onclick: () => onSave(ctx) }, t('form.save'))]);
+}
+
+/** Back, then Next (or, on the summary, Submit; read-only has no Submit). */
+function wizardFoot(ctx, summary) {
+  const back = h('button', {
+    type: 'button', disabled: prevVisible(ctx.visibleSteps, ctx.wizard.step) == null, onclick: () => wizardBack(ctx),
+  }, t('form.stepBack'));
+  let main = null;
+  if (!summary) main = h('button', { type: 'button', class: 'primary', onclick: () => wizardNext(ctx) }, t('form.stepNext'));
+  else if (!ctx.readOnly) main = h('button', { type: 'button', class: 'primary', onclick: () => summarySave(ctx) }, t('form.confirmSave'));
+  return footBase(ctx, [back, main]);
+}
+
+// ---------- wizard steps (forms-steps.js holds the helpers and the check call) ----------
+
+function initWizard(ctx) {
+  if (!ctx.visibleSteps?.length) ctx.visibleSteps = localVisibleSteps(ctx);
+  if (!ctx.wizard) ctx.wizard = { step: ctx.visibleSteps[0] ?? 0 };
+  if (!ctx.visibleSteps.includes(ctx.wizard.step)) ctx.wizard.step = ctx.visibleSteps[0] ?? 0;
+}
+
+/** The steps whose visibleWhen holds for the values now (all of them when none does, so the form is never empty). */
+function localVisibleSteps(ctx) {
+  const steps = stepsOf(ctx.form);
+  const vis = steps.map((_, i) => i).filter((i) => ruleTrue(ctx, steps[i].visibleWhen, envRoot(ctx), true));
+  return vis.length ? vis : steps.map((_, i) => i);
+}
+
+/** Visibility changed while the user edits: the step bar follows; the page moves when its own step disappears. */
+function syncSteps(ctx) {
+  if (!isWizard(ctx) || !ctx.wizard) return false;
+  const vis = localVisibleSteps(ctx);
+  if (same(vis, ctx.visibleSteps)) return false;
+  ctx.visibleSteps = vis;
+  if (!vis.includes(ctx.wizard.step)) {
+    ctx.wizard.step = nextVisible(vis, ctx.wizard.step) ?? vis[vis.length - 1];
+    render(ctx);
+    return true;
+  }
+  const bar = stepBar(ctx.form, vis, ctx.wizard.step);
+  ctx.stepBox?.replaceWith(bar);
+  ctx.stepBox = bar;
+  return false;
+}
+
+/** Next: blocks on client errors, then asks the server about the step (or checks it locally when there is no endpoint). */
+async function wizardNext(ctx) {
+  if (ctx.busy) return;
+  ctx.notices?.replaceChildren();
+  evaluate(ctx);
+  const cur = ctx.wizard.step;
+  if (ctx.suggestions.size) {
+    showNotice(ctx, t('form.aiBlocked'));
+    return;
+  }
+  if (ctx.fieldBlocking) {
+    focusFirstError(ctx);
+    showNotice(ctx, t('form.clientErrors'));
+    return;
+  }
+  if (ctx.readOnly) {
+    goStep(ctx, nextVisible(ctx.visibleSteps, cur));
+    return;
+  }
+  setBusy(ctx, true, t('form.stepChecking'));
+  try {
+    const body = ctx.rowId == null ? { values: ctx.values } : { rowId: ctx.rowId, values: ctx.values };
+    const r = (await checkStepOnServer(ctx.id, cur, body)) ?? localStepCheck(ctx);
+    if (!ctx.dlg.isConnected) return;
+    if (Array.isArray(r.visibleSteps) && r.visibleSteps.length) ctx.visibleSteps = r.visibleSteps.map(Number);
+    if (r.errors?.length) {
+      applyServerErrors(ctx, r.errors);
+      render(ctx);
+      showNotice(ctx, t('form.clientErrors'));
+      return;
+    }
+    goStep(ctx, nextVisible(ctx.visibleSteps, cur));
+  } catch (e) {
+    if (ctx.dlg.isConnected) handleFailure(ctx, e);
+  } finally {
+    setBusy(ctx, false);
+  }
+}
+
+function wizardBack(ctx) {
+  const prev = prevVisible(ctx.visibleSteps, ctx.wizard.step);
+  if (prev != null) goStep(ctx, prev);
+}
+
+function goStep(ctx, index) {
+  if (index == null) return;
+  ctx.wizard.step = index;
+  ctx.diff = null;
+  ctx.diffJson = null;
+  render(ctx);
+}
+
+/** Submit on the summary: validates again, refreshes the diff when the values changed since it, then submits. */
+async function summarySave(ctx) {
+  if (ctx.busy) return;
+  ctx.notices?.replaceChildren();
+  evaluate(ctx);
+  if (ctx.suggestions.size) {
+    showNotice(ctx, t('form.aiBlocked'));
+    return;
+  }
+  if (ctx.blocking) {
+    showNotice(ctx, t('form.clientErrors'));
+    return;
+  }
+  if (ctx.diffJson !== JSON.stringify(ctx.values)) {
+    await loadDiff(ctx);
+    return;
+  }
+  await submit(ctx);
+}
+
+/** The summary's diff: POST /preview into the summary box. A 422 jumps to the step of the first error. */
+async function loadDiff(ctx) {
+  const box = ctx.summaryBox;
+  if (!box) return;
+  const json = JSON.stringify(ctx.values);
+  try {
+    const r = await api('POST', `/api/forms/${enc(ctx.id)}/preview`, payload(ctx));
+    if (!ctx.dlg.isConnected || ctx.summaryBox !== box) return;
+    ctx.diff = r?.diff || { rows: [] };
+    ctx.diffJson = json;
+    box.replaceChildren(h('h3', {}, t('form.diffTitle')), ...diffNodes(ctx.diff));
+  } catch (e) {
+    if (!ctx.dlg.isConnected || ctx.summaryBox !== box) return;
+    const errors = e instanceof ApiError && e.status === 422 && Array.isArray(e.body?.errors) ? e.body.errors : null;
+    if (errors) {
+      applyServerErrors(ctx, errors);
+      const step = firstErrorStep(ctx, errors);
+      if (step != null && step !== ctx.wizard.step) {
+        goStep(ctx, step); // the error is on another step: show it there (the render repeats the preview)
+        return;
+      }
+    }
+    // Same page or a failure: say so in the box, without rendering again (no loop on a persistent error).
+    const messages = errors ? errors.map((x) => String(x.message ?? '')) : [friendlyError(e)];
+    box.replaceChildren(h('h3', {}, t('form.diffTitle')), h('div', { class: 'notice error' }, ...messages.map((m) => h('div', {}, m))));
+  }
+}
+
+/** The entries of a check for the current page (client rules); the server's answer has the same shape. */
+function localStepCheck(ctx) {
+  return {
+    errors: [...ctx.errors].map(([path, message]) => ({ path, message })),
+    visibleSteps: localVisibleSteps(ctx),
+  };
+}
+
+/** The first visible step that holds a section of the errors' paths, or null. */
+function firstErrorStep(ctx, errors) {
+  const found = [];
+  for (const err of errors) {
+    const p = splitPath(err.path);
+    if (!p) continue;
+    const sec = (ctx.form.sections || []).find((s) => (s.part || 'root') === p.part
+      && (s.fields || []).some((f) => f.field === p.field));
+    const index = sec ? stepOfSection(ctx.form, sec.id) : -1;
+    if (index >= 0 && (ctx.visibleSteps || []).includes(index)) found.push(index);
+  }
+  return found.length ? Math.min(...found) : null;
+}
+
+function focusFirstError(ctx) {
+  for (const e of ctx.fields.values()) {
+    if (ctx.errors.has(e.key) && !e.shell.wrap.hidden) {
+      e.input.focus?.();
+      return;
+    }
+  }
 }
 
 // ---------- live rules ----------
@@ -330,11 +567,13 @@ function scheduleEval(ctx) {
 }
 
 /**
- * Computed values first (repeated until stable), then visibility, required, read-only and validation per field,
- * then the form-level checks. Writes only to the DOM state of each field; nothing is sent.
+ * Computed values first (repeated until stable), then the steps, then visibility, required, read-only and validation
+ * per field, then the form-level checks. Writes only to the DOM state of each field; nothing is sent.
+ * Sets ctx.errors (the page's field errors), ctx.fieldBlocking (any of them) and ctx.blocking (plus the checks).
  */
 function evaluate(ctx) {
   if (ctx.mode !== 'edit' || !ctx.dlg.isConnected || !ctx.fields) return;
+  if (syncSteps(ctx)) return;
   for (let pass = 0; pass < 4; pass++) {
     let changed = false;
     for (const e of ctx.fields.values()) {
@@ -351,7 +590,7 @@ function evaluate(ctx) {
   }
 
   const errors = new Map();
-  let blocking = false;
+  let fieldBlocking = false;
   const sectionVisible = new Map();
   for (const { sec, node } of ctx.sections) {
     const vis = ruleTrue(ctx, sec.visibleWhen, envRoot(ctx), true);
@@ -364,10 +603,12 @@ function evaluate(ctx) {
     const required = visible && ruleTrue(ctx, e.spec.requiredWhen, env, false);
     const masked = !!e.fstate.masked;
     const computed = e.spec.compute != null;
-    const locked = !!(e.fstate.readOnly || masked || e.spec.readOnly || computed || ruleTrue(ctx, e.spec.readOnlyWhen, env, false));
-    const reason = masked ? (e.fstate.reason || t('form.masked'))
-      : computed ? t('form.computed')
-        : e.fstate.readOnly ? (e.fstate.reason || t('form.readOnly')) : null;
+    const locked = !!(ctx.readOnly || e.fstate.readOnly || masked || e.spec.readOnly || computed
+      || ruleTrue(ctx, e.spec.readOnlyWhen, env, false));
+    const reason = ctx.readOnly ? t('form.readOnly')
+      : masked ? (e.fstate.reason || t('form.masked'))
+        : computed ? t('form.computed')
+          : e.fstate.readOnly ? (e.fstate.reason || t('form.readOnly')) : null;
 
     e.shell.wrap.hidden = !visible;
     e.shell.req.hidden = !required;
@@ -379,7 +620,7 @@ function evaluate(ctx) {
     if (visible && !message && e.serverError) message = e.serverError;
     if (message) {
       errors.set(e.key, message);
-      blocking = true;
+      fieldBlocking = true;
     }
     setMsg(e.shell.err, visible ? message : null);
   }
@@ -390,8 +631,9 @@ function evaluate(ctx) {
     if (expr && !X.evaluateBool(expr, ctx.values, envRoot(ctx))) checks.push(pick(c, 'message') || t('form.invalid'));
   }
   ctx.checksBox?.replaceChildren(...checks.map((m) => h('div', { class: 'notice error fm-check' }, m)));
-  ctx.blocking = blocking || checks.length > 0;
-  return errors;
+  ctx.errors = errors;
+  ctx.fieldBlocking = fieldBlocking;
+  ctx.blocking = fieldBlocking || checks.length > 0;
 }
 
 /** The first failing rule of a visible, editable field: required, then named rules, then expressions. */
@@ -412,6 +654,7 @@ function fieldError(ctx, e, env, required) {
 // ---------- editing ----------
 
 function onFieldInput(ctx, e) {
+  if (ctx.readOnly) return;
   const v = fromInput(e.type, e.input);
   writeAt(ctx.values, e.part, e.index, e.field, v);
   e.serverError = null;
@@ -513,7 +756,7 @@ function pasteBox(ctx) {
 /** POST /fill {text} -> {suggestions {path: value}}. Values are written but marked until accepted; nothing is saved. */
 async function fill(ctx, ta, btn) {
   const text = ta.value.trim();
-  if (!text) return;
+  if (!text || ctx.readOnly) return;
   btn.disabled = true;
   setMsg(ctx.fillMsg, t('form.filling'), 'busy');
   try {
@@ -573,7 +816,26 @@ function acceptAll(ctx) {
 
 // ---------- save: preview, confirm, submit ----------
 
-const payload = (ctx) => (ctx.rowId == null ? { values: ctx.values } : { rowId: ctx.rowId, values: ctx.values });
+/** The body of preview and submit: the values, every loaded row with its _original (as loaded). */
+function payload(ctx) {
+  const values = withOriginal(ctx);
+  return ctx.rowId == null ? { values } : { rowId: ctx.rowId, values };
+}
+
+function withOriginal(ctx) {
+  const out = {};
+  for (const [name, v] of Object.entries(ctx.values)) {
+    out[name] = Array.isArray(v) ? v.map((r) => attachOriginal(ctx, name, r)) : attachOriginal(ctx, name, v);
+  }
+  return out;
+}
+
+function attachOriginal(ctx, part, row) {
+  const copy = clone(row);
+  const orig = row?._id != null ? ctx.loaded.get(part)?.get(row._id) : null;
+  if (orig) copy._original = clone(orig);
+  return copy;
+}
 
 function setBusy(ctx, on, label = '') {
   ctx.busy = on;
@@ -587,7 +849,7 @@ function showNotice(ctx, text) {
 }
 
 async function onSave(ctx) {
-  if (ctx.busy) return;
+  if (ctx.busy || ctx.readOnly) return;
   ctx.notices?.replaceChildren();
   evaluate(ctx);
   if (ctx.suggestions.size) {
@@ -596,7 +858,7 @@ async function onSave(ctx) {
   }
   if (ctx.blocking) {
     showNotice(ctx, t('form.clientErrors'));
-    ctx.body.querySelector('.fm-err:not([hidden])')?.closest('.fm-field')?.querySelector('input,select')?.focus();
+    focusFirstError(ctx);
     return;
   }
   await preview(ctx);
@@ -621,17 +883,19 @@ async function submit(ctx) {
   setBusy(ctx, true, t('form.saveBusy'));
   try {
     const r = await api('POST', `/api/forms/${enc(ctx.id)}/submit`, payload(ctx));
-    toast(t('form.saved'));
+    const notes = (Array.isArray(r?.notes) ? r.notes : [])
+      .map((n) => (typeof n === 'string' ? n : String(n?.message ?? ''))).filter(Boolean);
+    toast(notes.length ? notes.join(' ') : t('form.saved'));
     ctx.dlg.close();
     ctx.onSaved?.(r);
   } catch (e) {
-    handleFailure(ctx, e);
+    if (ctx.dlg.isConnected) handleFailure(ctx, e);
   } finally {
     setBusy(ctx, false);
   }
 }
 
-/** 422 marks the fields; 409 opens the conflict screen; anything else is a notice. */
+/** 422 marks the fields (and jumps to their step); 409 opens the conflict screen; anything else is a notice. */
 function handleFailure(ctx, e) {
   if (!(e instanceof ApiError)) {
     toast(friendlyError(e), true);
@@ -640,6 +904,10 @@ function handleFailure(ctx, e) {
   if (e.status === 422 && Array.isArray(e.body?.errors)) {
     ctx.mode = 'edit';
     applyServerErrors(ctx, e.body.errors);
+    if (isWizard(ctx)) {
+      const step = firstErrorStep(ctx, e.body.errors);
+      if (step != null) ctx.wizard.step = step;
+    }
     render(ctx);
     showNotice(ctx, t('form.clientErrors'));
     return;
@@ -674,19 +942,18 @@ function applyServerErrors(ctx, errors) {
 }
 
 function renderConfirm(ctx) {
-  const rows = Array.isArray(ctx.diff?.rows) ? ctx.diff.rows : [];
   const body = h('div', { class: 'dlg-body fm-body' },
-    h('div', { class: 'fm-confirm' },
-      h('h3', {}, t('form.diffTitle')),
-      rows.length
-        ? rows.map((row) => diffRow(row))
-        : h('div', { class: 'notice' }, t('form.diffNone'))));
-  const foot = h('div', { class: 'dlg-foot fm-foot' },
-    h('span', { class: 'muted fm-status' }),
-    h('span', { class: 'grow' }),
+    h('div', { class: 'fm-confirm' }, h('h3', {}, t('form.diffTitle')), ...diffNodes(ctx.diff)));
+  const foot = footBase(ctx, [
     h('button', { type: 'button', onclick: () => { ctx.mode = 'edit'; render(ctx); } }, t('form.back')),
-    h('button', { type: 'button', class: 'primary', onclick: () => submit(ctx) }, t('form.confirmSave')));
+    h('button', { type: 'button', class: 'primary', onclick: () => submit(ctx) }, t('form.confirmSave')),
+  ]);
   paint(ctx, body, foot);
+}
+
+function diffNodes(diff) {
+  const rows = Array.isArray(diff?.rows) ? diff.rows : [];
+  return rows.length ? rows.map((row) => diffRow(row)) : [h('div', { class: 'notice' }, t('form.diffNone'))];
 }
 
 function diffRow(row) {
@@ -712,7 +979,7 @@ function renderConflict(ctx) {
   const rows = (ctx.conflicts || []).flatMap((c) => (c.fields || []).map((f) => {
     const key = choiceKey(c, f.field);
     const name = `choice-${key}`;
-    const pick_ = (value) => h('label', { class: 'fm-choice' },
+    const choice = (value) => h('label', { class: 'fm-choice' },
       h('input', {
         type: 'radio', name, value,
         checked: ctx.choices.get(key) === value,
@@ -723,7 +990,7 @@ function renderConflict(ctx) {
       h('td', {}, String(f.label ?? f.field)),
       h('td', {}, f.mine == null ? t('form.empty') : String(f.mine)),
       h('td', {}, f.theirs == null ? t('form.empty') : String(f.theirs)),
-      h('td', {}, pick_('mine'), pick_('theirs')));
+      h('td', {}, choice('mine'), choice('theirs')));
   }));
   const body = h('div', { class: 'dlg-body fm-body' },
     h('div', { class: 'fm-conflict' },
@@ -741,8 +1008,8 @@ function renderConflict(ctx) {
 }
 
 /**
- * Save again: loads the current row, applies the fields the user chose as "mine" (from the values that were
- * submitted), and previews again. The version of the fresh load is used, so the next submit is not a conflict.
+ * Save again: loads the current row, rebuilds the loaded snapshot (_original) from that load, applies the fields the
+ * user chose as "mine" (from the values that were submitted), and previews again. A wizard goes back to its summary.
  */
 async function saveAgain(ctx) {
   if (ctx.busy) return;
@@ -751,6 +1018,8 @@ async function saveAgain(ctx) {
     const data = await api('GET', loadUrl(ctx));
     ctx.fieldStates = data.fieldStates || {};
     ctx.today = data.today || ctx.today;
+    ctx.readOnly = data.readOnly === true;
+    ctx.loaded = snapshotLoaded(data.values);
     ctx.values = normalizeValues(ctx.form, data.values);
     for (const c of ctx.conflicts || []) {
       const target = locate(ctx, ctx.values, c);
@@ -765,7 +1034,9 @@ async function saveAgain(ctx) {
     ctx.mode = 'edit';
     ctx.fields = new Map();
     ctx.serverErrors = new Map();
-    await preview(ctx);
+    ctx.serverNotices = [];
+    if (isWizard(ctx)) render(ctx);
+    else await preview(ctx);
   } catch (e) {
     ctx.mode = 'edit';
     render(ctx);
@@ -775,15 +1046,17 @@ async function saveAgain(ctx) {
   }
 }
 
+/** The entity a part stores its rows in: the root's entity, or the part's "via" (contacts, addresses). */
+const partEntity = (ctx, name) => (name === 'root' ? ctx.form.root?.entity : ctx.partByName.get(name)?.via);
+
 /**
- * The part and row (index, null for one) holding the entity id of a conflict, in the given values.
- * The root is tried first when the entity is the root's. Parts carry no entity name yet: an id clash between two
- * parts resolves to the first match (open issue: the load should name each part's entity).
+ * The part and row (index, null for one) holding the row of a conflict (entity and id), in the given values.
+ * Only parts of the conflict's entity are tried: a root and a contact can share an id (both 1), so the id alone
+ * would match the root.
  */
 function locate(ctx, values, c) {
-  const names = [...ctx.partByName.keys()];
-  if (c.entity === ctx.form.root?.entity) names.unshift('root');
-  for (const name of names) {
+  for (const name of ctx.partByName.keys()) {
+    if (partEntity(ctx, name) !== c.entity) continue;
     const v = values[name];
     if (Array.isArray(v)) {
       const index = v.findIndex((r) => r?._id === c.id);
