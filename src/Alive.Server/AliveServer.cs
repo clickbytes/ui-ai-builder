@@ -97,6 +97,10 @@ public static class AliveServer
         var formStore = new FormStore(options.ViewsFile is { } formsAt
             ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(formsAt))!, "forms.json") : null);
         var seedForms = FormsApi.Map(app.MapGroup("/api"), crm, formStore, User);
+        FormsCopilotApi.Map(app.MapGroup("/api"), crm, planner, formStore, User);
+        FormsStepsApi.Map(app.MapGroup("/api"), crm, formStore, User);
+        FormsAuditApi.Map(app.MapGroup("/api"), crm, new AuditLog(options.ViewsFile is { } auditAt
+            ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(auditAt))!, "audit.json") : null, options.Clock), User);
         AnchorsApi.Map(app.MapGroup("/api"), crm, planner as IAnchorPlanner ?? (object)new RuleBasedPlanner() as IAnchorPlanner, tileStore, User,
             formStore, seedForms);
         return app;

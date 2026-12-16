@@ -433,5 +433,148 @@
       "target": "screen.banner",
       "screen": "customers"
     }
+  },
+{
+    "title": "Zmiana adresu",
+    "titleEn": "Change of address",
+    "icon": "edit",
+    "mode": "edit",
+    "root": {
+      "entity": "customers"
+    },
+    "parts": [
+      {
+        "name": "address",
+        "via": "addresses",
+        "kind": "one",
+        "pick": {
+          "field": "kind",
+          "value": "correspondence"
+        },
+        "create": true
+      }
+    ],
+    "sections": [
+      {
+        "id": "newAddress",
+        "title": "Nowy adres",
+        "titleEn": "New address",
+        "part": "address",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "street"
+          },
+          {
+            "field": "postalCode",
+            "requiredWhen": {
+              "lit": true
+            },
+            "validate": [
+              {
+                "rule": "postalCodePL"
+              }
+            ]
+          },
+          {
+            "field": "city",
+            "requiredWhen": {
+              "lit": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "check",
+        "title": "Sprawdź",
+        "titleEn": "Check",
+        "part": "root",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "name",
+            "readOnly": true
+          },
+          {
+            "field": "city",
+            "readOnly": true
+          }
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "title": "Nowy adres",
+        "titleEn": "New address",
+        "sections": [
+          "newAddress"
+        ]
+      },
+      {
+        "title": "Sprawdź",
+        "titleEn": "Check",
+        "sections": [
+          "check"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "name": "lookupPostalCode",
+        "on": "change",
+        "field": "address.postalCode",
+        "args": {
+          "code": {
+            "ref": "address.postalCode"
+          }
+        },
+        "into": {
+          "address.city": "city"
+        }
+      },
+      {
+        "name": "notifyOwner",
+        "on": "save",
+        "args": {
+          "customerId": {
+            "ref": "root.id"
+          },
+          "subject": {
+            "lit": "Zmiana adresu klienta"
+          },
+          "body": {
+            "op": "concat",
+            "args": [
+              {
+                "ref": "root.name"
+              },
+              {
+                "lit": " – nowy adres: "
+              },
+              {
+                "ref": "address.street"
+              },
+              {
+                "lit": ", "
+              },
+              {
+                "ref": "address.postalCode"
+              },
+              {
+                "lit": " "
+              },
+              {
+                "ref": "address.city"
+              }
+            ]
+          }
+        },
+        "into": {}
+      }
+    ],
+    "anchor": {
+      "target": "screen.row.action",
+      "screen": "customers"
+    }
   }
 ]
