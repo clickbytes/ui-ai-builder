@@ -17,6 +17,12 @@ public interface IDataSource
     /// <summary>Adds a new row and assigns its key.</summary>
     void Add(object row);
 
+    /// <summary>Removes a row (the instance previously returned by this source).</summary>
+    void Remove(object row);
+
+    /// <summary>Runs <paramref name="body"/> under one write lock; Add, Remove and Update inside it do not deadlock.</summary>
+    void Transaction(Action body);
+
     /// <summary>Runs a mutation of existing rows atomically with respect to readers.</summary>
     void Update(Action mutation);
 }

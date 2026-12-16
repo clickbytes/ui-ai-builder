@@ -11,7 +11,7 @@ namespace Alive.Crm.Data;
 /// </summary>
 public sealed class InMemoryCrmContext : IDataSource
 {
-    private readonly ReaderWriterLockSlim _lock = new();
+    private readonly ReaderWriterLockSlim _lock = new(LockRecursionPolicy.SupportsRecursion);
     private readonly Dictionary<Type, IList> _sets;
 
     public InMemoryCrmContext(CrmData data)
@@ -23,6 +23,8 @@ public sealed class InMemoryCrmContext : IDataSource
             [typeof(Employee)] = data.Employees,
             [typeof(Absence)] = data.Absences,
             [typeof(Customer)] = data.Customers,
+            [typeof(Contact)] = data.Contacts,
+            [typeof(Address)] = data.Addresses,
             [typeof(Deal)] = data.Deals,
             [typeof(Contract)] = data.Contracts,
             [typeof(Payslip)] = data.Payslips,
@@ -68,6 +70,20 @@ public sealed class InMemoryCrmContext : IDataSource
             key.SetValue(row, next);
             list.Add(row);
         }
+        finally { _lock.ExitWriteLock(); }
+    }
+
+    public void Remove(object row)
+    {
+        _lock.EnterWriteLock();
+        try { List(row.GetType()).Remove(row); }
+        finally { _lock.ExitWriteLock(); }
+    }
+
+    public void Transaction(Action body)
+    {
+        _lock.EnterWriteLock();
+        try { body(); }
         finally { _lock.ExitWriteLock(); }
     }
 

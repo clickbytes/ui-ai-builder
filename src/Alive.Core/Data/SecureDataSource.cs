@@ -67,14 +67,31 @@ public sealed class SecureDataSource(IDataSource inner, DataSchema schema, Acces
             if (acl.Column(ctx.Role, entity.Name, f) != ColumnRule.Visible)
                 throw new AccessDeniedException($"role '{ctx.Role}' may not change '{entityName}.{f}'");
 
-        inner.Update(() =>
+        var memento = RowMemento.Take(row);
+        try
         {
-            mutation(row);
-        });
-        if (!Allows(entityName, Operation.Update, row, ctx))
-            throw new InvalidOperationException("update moved the row out of the role's scope");
+            inner.Update(() =>
+            {
+                mutation(row);
+            });
+            if (!Allows(entityName, Operation.Update, row, ctx))
+                throw new InvalidOperationException("update moved the row out of the role's scope");
+        }
+        catch
+        {
+            inner.Update(memento.Restore);   // a mutation that failed halfway leaves no trace
+            throw;
+        }
         return row;
     }
+
+    /// <summary>
+    /// Writes several rows of several entities as one unit: creates, updates and deletes under the role's grants and
+    /// scopes, with optimistic concurrency, all or nothing. <paramref name="dryRun"/> checks and computes the diff
+    /// without changing anything. See <see cref="UnitOfWork"/>.
+    /// </summary>
+    public Forms.WriteResult Write(Forms.WriteSet set, UserContext ctx, bool dryRun = false) =>
+        new UnitOfWork(this, inner, schema, acl).Execute(set, ctx, dryRun);
 
     internal Expression? RowPredicate(EntityMeta entity, ParameterExpression row, RowScope scope, UserContext ctx) =>
         scope switch
