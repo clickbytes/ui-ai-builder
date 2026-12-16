@@ -14,7 +14,7 @@ namespace Alive.Copilot;
 /// browse. It answers with a plan as JSON; the first model of the list whose answer parses wins.
 /// As with every planner, the result is untrusted and goes through the validator.
 /// </summary>
-public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner
+public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAnchorPlanner
 {
     public static readonly string[] DefaultModels =
         ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/mimo-v2.6-flash-free"];
@@ -38,6 +38,10 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner
     public Task<JsonElement> PlanTileAsync(string intent, UserContext ctx, CatalogView catalog,
         IReadOnlyList<ActionInfo> actions, CancellationToken ct = default) =>
         RunPlanAsync(TilePrompt(intent, catalog, actions, ctx.English), TilePlan.ToTile, ct);
+
+    public Task<JsonElement> PlanAnchorAsync(string intent, UserContext ctx, CatalogView catalog,
+        IReadOnlyList<ActionInfo> actions, AnchorPlanContext place, CancellationToken ct = default) =>
+        RunPlanAsync(AnchorPrompt(intent, catalog, actions, place, ctx.English), plan => AnchorPlan.ToAnchoredTile(plan, place), ct);
 
     private async Task<JsonElement> RunPlanAsync(string prompt, Func<JsonObject, JsonElement> convert, CancellationToken ct)
     {
@@ -77,6 +81,16 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner
 
         Answer with ONLY one JSON object (no prose, no code fence) that matches this JSON Schema:
         {TilePlan.Schema(catalog, actions).ToJsonString()}
+
+        User request: {intent}
+        """;
+
+    public static string AnchorPrompt(string intent, CatalogView catalog, IReadOnlyList<ActionInfo> actions,
+        AnchorPlanContext place, bool english = false) => $"""
+        {AnchorPlan.System(catalog, actions, place, english)}
+
+        Answer with ONLY one JSON object (no prose, no code fence) that matches this JSON Schema:
+        {AnchorPlan.Schema(catalog, actions).ToJsonString()}
 
         User request: {intent}
         """;

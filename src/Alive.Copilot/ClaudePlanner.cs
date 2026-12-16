@@ -13,7 +13,8 @@ namespace Alive.Copilot;
 /// sees columns the role cannot read, never writes queries or code, and its output still goes
 /// through the validator and the secure data layer.
 /// </summary>
-public sealed class ClaudePlanner(AnthropicClient client, string model = ClaudePlanner.DefaultModel) : IViewPlanner, ITilePlanner
+public sealed class ClaudePlanner(AnthropicClient client, string model = ClaudePlanner.DefaultModel)
+    : IViewPlanner, ITilePlanner, IAnchorPlanner
 {
     public const string DefaultModel = "claude-opus-5-5";
 
@@ -25,6 +26,11 @@ public sealed class ClaudePlanner(AnthropicClient client, string model = ClaudeP
     public Task<JsonElement> PlanTileAsync(string intent, UserContext ctx, CatalogView catalog,
         IReadOnlyList<ActionInfo> actions, CancellationToken ct = default) =>
         AskAsync(intent, TilePlan.System(catalog, actions, ctx.English), TilePlan.Schema(catalog, actions), TilePlan.ToTile, ct);
+
+    public Task<JsonElement> PlanAnchorAsync(string intent, UserContext ctx, CatalogView catalog,
+        IReadOnlyList<ActionInfo> actions, AnchorPlanContext place, CancellationToken ct = default) =>
+        AskAsync(intent, AnchorPlan.System(catalog, actions, place, ctx.English), AnchorPlan.Schema(catalog, actions),
+            plan => AnchorPlan.ToAnchoredTile(plan, place), ct);
 
     private async Task<JsonElement> AskAsync(string intent, string system, JsonObject schema,
         Func<JsonObject, JsonElement> convert, CancellationToken ct)

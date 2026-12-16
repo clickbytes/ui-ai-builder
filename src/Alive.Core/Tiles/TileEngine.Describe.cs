@@ -245,6 +245,10 @@ public sealed partial class TileEngine
             case "$monthStart": return Localizer.Pick(ctx, "początek miesiąca", "start of the month");
             case "$monthEnd": return Localizer.Pick(ctx, "koniec miesiąca", "end of the month");
             case "$weekEnd": return Localizer.Pick(ctx, "dziś + 7 dni", "today + 7 days");
+            case "$row": return ctx.Rows?.Label is { } label
+                ? Localizer.Pick(ctx, $"ten wiersz ({label})", $"this row ({label})")
+                : Localizer.Pick(ctx, "ten wiersz", "this row");
+            case "$rows": return Localizer.Pick(ctx, "zaznaczone wiersze", "the ticked rows");
         }
         if (field?.Field.Type == FieldType.Enum && field.Field.Values?.FirstOrDefault(v => v.Value == text) is { } option)
             return L(option.Label, ctx);
