@@ -56,10 +56,14 @@ public sealed class DataSchema
 {
     private readonly Dictionary<string, EntityMeta> _entities;
 
-    public DataSchema(IEnumerable<EntityMeta> entities)
+    public DataSchema(IEnumerable<EntityMeta> entities, Text.Localizer? text = null)
     {
         _entities = entities.ToDictionary(e => e.Name, StringComparer.Ordinal);
+        Text = text ?? Alive.Core.Text.Localizer.Polish;
     }
+
+    /// <summary>English versions of labels (keyed by the Polish label); see <see cref="Text.Localizer"/>.</summary>
+    public Text.Localizer Text { get; }
 
     public IReadOnlyCollection<EntityMeta> Entities => _entities.Values;
 

@@ -7,7 +7,12 @@ public sealed record UserContext(
     string DisplayName,
     string Role,
     int EmployeeId,
-    int DepartmentId);
+    int DepartmentId,
+    string Language = "pl")
+{
+    /// <summary>True when user-facing text should be English; Polish otherwise.</summary>
+    public bool English => Language == "en";
+}
 
 /// <summary>The data layer refused: the role has no right to this entity, column or row.</summary>
 public sealed class AccessDeniedException(string message) : Exception(message);

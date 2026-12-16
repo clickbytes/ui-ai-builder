@@ -54,6 +54,12 @@ public sealed record RoleDefinition
 
     /// <summary>May users of this role build their own views with the copilot.</summary>
     public bool CanComposeViews { get; init; } = true;
+
+    /// <summary>
+    /// Actions of the action catalog the role may run, with the row scope of their targets
+    /// (e.g. "sendEmail": "Department" = may email people of the own department). Missing = not allowed.
+    /// </summary>
+    public Dictionary<string, RowScope> Actions { get; init; } = [];
 }
 
 /// <summary>The ACL: roles and their grants. Data, not code; loaded from JSON.</summary>
@@ -78,6 +84,10 @@ public sealed class AccessPolicy
         Grant(role, entity)?.Scope(op) ?? RowScope.None;
 
     public bool CanRead(string role, string entity) => Scope(role, entity, Operation.Read) != RowScope.None;
+
+    /// <summary>Row scope of an action's targets for the role; None when the action is not granted.</summary>
+    public RowScope ActionScope(string role, string action) =>
+        Role(role)?.Actions.GetValueOrDefault(action, RowScope.None) ?? RowScope.None;
 
     public ColumnRule Column(string role, string entity, string field) =>
         Grant(role, entity) is { } g && g.Read != RowScope.None ? g.Column(field) : ColumnRule.Hidden;
