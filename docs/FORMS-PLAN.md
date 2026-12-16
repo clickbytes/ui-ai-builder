@@ -1,95 +1,304 @@
-# Forms: work plan as a dependency graph (Haiku and Sonnet agents)
+# Forms: dynamic popups with business logic. Full plan, 4 agents
 
-Plan for `docs/FORMS.md`. Each node is done by exactly one agent. The lead owns the contract, server
-integration, review of every node and the commits. No new tests while prototyping (user's decision): a node is
-done when the solution builds, the existing suite passes and the node's live check works.
+## Context
+Tiles read data and propose actions. The next step is **popups that change data across several entities**, for
+example "edit a contact together with its address": two entities in a CRM, one thing for the user. As with views
+and tiles, the copilot composes a spec (data, not code). The server validates the spec, enforces the ACL on every
+field and row, recomputes the rules and writes atomically. Design: `docs/FORMS.md`. This plan replaces the 6-agent
+graph in `docs/FORMS-PLAN.md`, which N12 rewrites to this version.
 
-## Team and why each model
+What exists and what is missing (from the code):
+- `SecureDataSource` (`src/Alive.Core/Data/SecureDataSource.cs`) has `Create` and `Update<T>` for one row each. It
+  checks scope before and after, and column rules via `acl.Column(role, entity, field)`. There is **no rollback**:
+  a mutation that throws halfway leaves the row changed. There is no multi-row write, no delete and no versions.
+- `IDataSource` / `InMemoryCrmContext` (`src/Alive.Crm/Data/InMemoryCrmContext.cs`) take a write lock for
+  `Update(Action)`, and `Add` assigns the key.
+- `DataSchema` / `EntityMeta` (`src/Alive.Core/Metadata/Schema.cs`) have only N:1 relations (`RelationMeta`) and no
+  inverse 1:N. Field types are Text/Number/Date/Enum/Bool. `CheckDrift()` compares the schema with the CLR types.
+- `customers` has name, city, industry and owner (OwnerPath `OwnerId`, DepartmentPath `Owner.DepartmentId`). There
+  are no contacts and no addresses.
+- Patterns to reuse:
+  - `TileStore` (draft, saved, owner) and `ActionCatalog` (registry with ACL `actions` grants) for the forms store
+    and the command catalog;
+  - `Localizer.Pick` / `schema.Text.L` for PL/EN;
+  - `BusinessRuleException` → 409 and `ConflictException` → 409 mapping in `AliveServer.cs`;
+  - `AnchorsApi` (places, per-slot limits, drafts) to anchor forms;
+  - `CrmModel.English` for English labels.
 
-| Agent | Model | Why this model | Nodes |
+Standing rules: no new tests while prototyping; a node is done when the solution builds, the existing 107 tests
+pass and its live check works. Agents build with `--artifacts-path .artifacts/<agent>` and do not commit. The lead
+reviews and commits each node. Repo content is in English, and the work is logged in `D:\Git\LOG.md`.
+
+## Team
+| Agent | Model | Role | Nodes |
 |---|---|---|---|
-| **S1** | Sonnet | the expression language must behave **identically** in C# and JS, and the copilot needs judgement: one author for both interpreters | N2, then N8 |
-| **S2** | Sonnet | the transactional multi-entity write under ACL with version checks is the riskiest code | N3, then N9 |
-| **R** | Sonnet (fresh agent) | independent review: wrote none of the code it attacks | N11 |
-| **H1** | Haiku | well-specified data work | N1, then N5 |
-| **H2** | Haiku | validator against a fixed contract | N4, then N10 |
-| **H3** | Haiku | frontend against a fixed contract (did the tile and anchor UIs) | N7 |
+| **A** | Sonnet | expression language (C# + JS identical), copilot; reviews B's code | N2 → N8 → N11a |
+| **B** | Sonnet | atomic write under ACL, versions, audit; reviews A's code | N3 → N9 → N11b |
+| **C** | Haiku (xhigh) | model and data, commands, validator, steps | N1 → N5 → N4 → N10 |
+| **D** | Haiku (xhigh) | browser popup, steps UI | N7 → N10u |
 | lead | – | contract, endpoints, integration, review, commits | N0, N6, N12 |
 
-## Graph
+Review independence: A reviews only B's and the lead's write path. B reviews only A's expressions and copilot.
+Neither reviews its own code.
 
-```mermaid
-graph TD
-  N0["N0 Contract<br/>lead"] --> N1["N1 Contact + Address model<br/>H1 Haiku"]
-  N0 --> N2["N2 Expression language C# + JS<br/>S1 Sonnet"]
-  N0 --> N3["N3 Unit of work: atomic write under ACL<br/>S2 Sonnet"]
-  N1 --> N3
-  N1 --> N4["N4 Form validator<br/>H2 Haiku"]
-  N2 --> N4
-  N1 --> N5["N5 Command catalog<br/>H1 Haiku"]
-  N3 --> N6["N6 Form engine + endpoints + anchors<br/>lead"]
-  N4 --> N6
-  N5 --> N6
-  N0 --> N7["N7 Form popup renderer<br/>H3 Haiku"]
-  N2 --> N7
-  N6 --> N8["N8 Form copilot + paste-and-fill<br/>S1 Sonnet"]
-  N6 --> N9["N9 Conflicts, diff, audit, sub-lists<br/>S2 Sonnet"]
-  N6 --> N10["N10 Steps (wizard)<br/>H2 Haiku"]
-  N7 --> N10
-  N8 --> N11["N11 Independent review<br/>R Sonnet"]
-  N9 --> N11
-  N10 --> N11
-  N7 --> N11
-  N11 --> N12["N12 Fixes, docs, commit<br/>lead"]
+## Graph
 ```
+N0 lead ─┬─ N1 C ──┬─ N5 C ── N4 C* ─┐
+         ├─ N2 A ──┴──────────── N4 ─┤
+         ├─ N3 B (needs N1 for contacts) ──┤
+         └─ N7 D (needs N2's JS file to plug in) ───┐
+                                     N6 lead ◄──────┘ (N3, N4, N5)
+         N6 ─┬─ N8 A ─┐
+             ├─ N9 B ─┤
+             ├─ N10 C ─ N10u D
+             └ (N7 wired) ─┴─ N11a A, N11b B ── N12 lead
+```
+\*N4 needs N1 and N2.
 
 Waves:
 1. N0
-2. N1, N2, N7 (N7 starts on the contract and plugs in N2's JS interpreter when it lands)
-3. N3, N4, N5
+2. N1 (C), N2 (A), N3 (B: starts on `customers`, adds contacts when N1 lands), N7 (D)
+3. N5, then N4 (C); D and B finish their nodes
 4. N6
-5. N8, N9, N10 (parallel)
-6. N11
+5. N8, N9, N10, then N10u
+6. N11a, N11b in parallel
 7. N12
 
-## Nodes
+## N0 Contract (lead): `src/Alive.Core/Forms/Contract.cs`, `Schema.cs` additions
+- **Schema:**
+  - `ChildMeta(Name, Label, Target, ForeignKey)` on `EntityMeta.Children` gives the inverse 1:N relation, for example
+    `customers.contacts` → `contacts` via `CustomerId`.
+  - `EntityMeta.VersionProperty` (nullable).
+  - `CheckDrift` covers both.
+- **FormSpec:**
+  - `title/titleEn`, `icon`;
+  - `root: { entity }`;
+  - `parts: [{ name, via (relation or child name from root), kind: one|many, pick?: {field, value} (which child
+    is "the" one, e.g. kind=correspondence), create: bool }]`, with at most 3 parts and depth 1;
+  - `sections: [{ id, title/titleEn, part ("root" or a part name), columns: 1|2, visibleWhen?, fields: [{ field,
+    label?/labelEn?, readOnly?, visibleWhen?, requiredWhen?, readOnlyWhen?, compute?, default?, validate?: [{ rule
+    (named) | expr, message/messageEn }] }] }]`;
+  - `checks: [{ expr, message/messageEn }]`: form-level checks that can span parts;
+  - `commands: [{ name, on: change|save|button, field?, label?/labelEn?, args: {name: expr}, into: {path: "result.x"} }]`;
+  - `steps?: [{ title/titleEn, sections: [ids], visibleWhen? }]`;
+  - `mode: edit|create`.
+- **Expression AST (JSON):**
+  - leaves: `{"lit": v}`, `{"ref": "contact.email"}` (path = part name + field; `root.x` for the root);
+  - operators: `{"op": name, "args": [...]}` with ops `and or not eq ne gt gte lt lte in isEmpty concat upper lower trim
+    len today addDays if coalesce matches(rule)`;
+  - named rules: `email`, `postalCodePL`, `phone`, `taxIdPL`, `dateOrder`.
+- **Values payload:** `{ root: {field: value, _id, _version}, <part>: {…} | [ {…, _id?, _version?, _delete?} ] }`.
+- **Write contract:**
+  - `RowChange { Entity, Id?, Version?, Fields: IReadOnlyDictionary<string, JsonElement>, Delete, ParentKey? }`;
+  - `WriteSet(List<RowChange>)`;
+  - `FormDiff(List<DiffRow(Entity, Label, Id?, Kind: create|update|delete, List<DiffField(Field, Label, Old, New)>)>)`;
+  - `WriteConflict(Entity, Id, List<(Field, Mine, Theirs)>)` exception.
+- **Commands:**
+  - `ICommandDefinition { Name, Label/LabelEn, Args, Result fields, RunAsync(args, ctx) → CommandResult {Set, Warnings, Links} }`;
+  - `CommandCatalog` modelled on `ActionCatalog`.
+- **Interfaces:**
+  - `IFormPlanner.PlanFormAsync(intent, FormPlanContext, catalog, commands, place, ct)`;
+  - `IFormFiller.FillAsync(text, FormSpec, ct) → suggestions {path: value}`.
+- **HTTP contract** (written into `docs/FORMS.md`):
+  - forms: `GET /api/forms`, `GET /api/forms/{id}/load?rowId=`, `POST /api/forms/{id}/evaluate`, `/commands/{name}`,
+    `/preview`, `/submit`, `/save`, `DELETE /api/forms/{id}`;
+  - copilot: `POST /api/copilot/form {intent, anchor}`, `POST /api/forms/{id}/fill {text}`;
+  - anchors response gains `rowForms`, `bannerForms` and menu `forms`.
+  - Responses: 422 `{errors:[{path, message}]}`, 409 `{conflict:{fields:[…]}}`.
+- Done when it builds, the 107 tests pass and it is committed before wave 2.
 
-| Node | Agent | Goal | Owns | Needs | Done when |
-|---|---|---|---|---|---|
-| **N0 Contract** | lead | `FormSpec` (aggregate parts, layout, fields, rules, commands, steps), expression AST (JSON), `ICommandDefinition`, `FormSubmission`/`FormDiff`, HTTP contract | `Core/Forms/Contract.cs`, `docs/FORMS.md` (contract section) | – | builds; committed before wave 2 |
-| **N1 Model** | H1 | `Contact`, `Address` (owner: customer or contact; kind), `Version` on writable entities; metadata with PL/EN labels, relations customer↔contacts↔addresses; seed (several contacts and addresses per customer, a duplicate e-mail on purpose); ACL (sales: own customers' contacts R/C/U; hr: none; admin: all; masked personal phone for managers) | `Crm/Domain/*`, `Crm/Data/*`, `acl.json`, `CrmModel.English` | N0 | builds; existing tests pass; the drift check is clean |
-| **N2 Expressions** | S1 | the expression language from N0. Literals, field refs (`contact.email`, `address.postalCode`), `and/or/not`, comparisons, `isEmpty`, `concat`, `upper`, `len`, date `today`/`addDays`, named validators. A type-checker over the model, plus two interpreters with the same semantics: **C#** (`Core/Forms/Expr*.cs`) and **JS** (`frontends/js/forms-expr.js`). Null handling, PL/EN error texts | `Core/Forms/Expr*.cs`, `frontends/js/forms-expr.js` | N0 | builds; a scratch program and a node script run the same 30 sample expressions in both and print equal results (not committed) |
-| **N3 Unit of work** | S2 | `SecureDataSource.Write(aggregate changes, ctx)` does create and update across entities in one atomic step on the in-memory context. Each changed field is checked against update/create scope and column rules: masked is read-only, hidden is refused. Row scope is checked before and after. Version check gives a conflict. Returns the applied `FormDiff`. Rollback on any failure | `Core/Data/UnitOfWork.cs`, `SecureDataSource.cs`, `Crm/Data/InMemoryCrmContext.cs` (transaction hooks) | N0, N1 | builds; a scratch program shows: allowed write applied, masked field refused, out-of-scope row refused, stale version conflict, partial failure rolls back |
-| **N4 Form validator** | H2 | checks that parts resolve through model relations (depth 1, at most 3 parts), fields readable, write fields allowed for the role (else read-only or refused), rules type-check (N2), commands exist and are granted, limits; PL/EN reasons | `Core/Forms/FormValidator.cs` | N1, N2 | builds; the demo form spec validates for a sales user and is refused with reasons for an employee |
-| **N5 Commands** | H1 | `lookupPostalCode` (static PL table of 30 codes to city), `checkDuplicates` (contact e-mail or phone across visible rows only), `normalizePhone` (+48 format), `notifyOwner` (outbox, like tile e-mails); ACL grants in `acl.json` `actions` | `Crm/Commands/*.cs`, `acl.json` (actions only) | N1 | builds; each command callable from a scratch program under a user context |
-| **N6 Form engine + endpoints** | lead | load an aggregate for a row, evaluate rules server-side, run commands, submit through N3; `GET /api/forms/{id}/load?rowId`, `POST /api/forms/{id}/evaluate`, `/submit`, `/commands/{name}`; forms as anchored items (row ⋯, list header) and on the board; starter form "Kontakt z adresem" | `Server/FormsApi.cs`, `Crm/App/CrmApp.cs`, `Crm/starter-forms.json` | N3, N4, N5 | curl walk-through: load, edit, evaluate, submit, conflict |
-| **N7 Renderer** | H3 | native `<dialog>` form: sections, 1–2 columns, field types (text, number, date, enum, lookup), sub-list for 1:N, live rules through N2's JS interpreter, inline validation, command buttons and on-change triggers, the diff confirmation before save, conflict screen, PL/EN; opened from row ⋯ and from tiles | `frontends/js/forms-*.js`, `forms.css` | N0, N2 (JS) | syntax check passes; with N6 running, the demo form opens, reacts and saves |
-| **N8 Copilot + paste-and-fill** | S1 | (a) a sentence at a place gives a FormSpec ("edit contact with address, billing address only for companies"): prompt and schema for opencode, Claude and the rules planner; (b) paste text gives suggested values for the open form's fields, each marked as a suggestion, never saved without Save | `Copilot/FormPlan.cs`, `Copilot/FillPlan.cs`, `RuleBasedPlanner.cs` (forms) | N6 | live through opencode: both demo sentences, and a pasted signature filling contact and address |
-| **N9 Robust write** | S2 | conflict resolution UI data (theirs vs mine per field), audit log entries (who changed what, field-level), sub-list add, remove and update in the unit of work, limits per sub-list | `Core/Data/UnitOfWork.cs`, `Core/Forms/Audit.cs`, `Server/FormsApi.cs` (after N6) | N6 | scratch and curl: two users edit the same contact, the second gets a field-level conflict; audit shows both |
-| **N10 Steps** | H2 | `steps` in FormSpec: ordered steps with `visibleWhen`; branching by rules; submit at the end; demo "Zmiana adresu": new address → from when → if the city changes, notify the owner | `Core/Forms/Steps.cs`, `frontends/js/forms-steps.js` | N6, N7 | the demo wizard runs end to end in the browser |
-| **N11 Review** | R | try to break it: writes outside scope, masked fields smuggled into the submission, forged versions, client-computed values trusted, commands outside ACL, paste-and-fill writing without Save, expression edge cases (null, huge input), PL/EN; run the demo script | report only | N7–N10 | ranked defects with reproduction |
-| **N12 Fixes, docs** | lead | fix or reassign defects, update README/CONCEPT/PITCH, LOG, commit | as needed | N11 | demo script passes live; existing tests pass |
+## N1 Model (C)
+- Files: `Crm/Domain/Entities.cs`, `CrmModel.cs` (+English), `Crm/Data/CrmSeed.cs`, `InMemoryCrmContext.cs` (sets),
+  `acl.json` (grants).
+- `Customer`: add `Kind` (company|person), `TaxId`, `Version`.
+- `Contact { Id, CustomerId, Customer, FullName, Email, Phone, MobilePhone (sensitivity "personal", mask "•••"),
+  Role (decisionMaker|user|billing), IsPrimary, Version }`.
+  - OwnerPath `Customer.OwnerId`, DepartmentPath `Customer.Owner.DepartmentId`.
+- `Address { Id, CustomerId, Customer, ContactId?, Kind (correspondence|billing|delivery), Street, PostalCode, City,
+  Country, Version }`, with the same paths. `CustomerId` is always set, so navigations are never null.
+- Children:
+  - `customers.contacts`, `customers.addresses`, `contacts.addresses` (by `ContactId`).
+- Seed:
+  - 2–3 contacts per customer, a correspondence address for each customer and billing addresses for some;
+  - one duplicate e-mail on purpose across two customers;
+  - postal codes from N5's table.
+- ACL:
+  - admin All;
+  - sales: contacts and addresses read All, create/update Self;
+  - manager: Department, with `mobilePhone` Masked;
+  - hr and employee: none.
+- Done when the drift check is clean and the 107 tests pass.
 
-## Coordination rules
+## N2 Expressions (A)
+- Files: `Core/Forms/Expr.cs` (AST parse from JSON), `ExprTypes.cs` (type-check over the schema and parts),
+  `ExprEval.cs`, `frontends/js/forms-expr.js` (ES module, same semantics).
+- Null rules:
+  - comparisons with null are false except `eq null`;
+  - `isEmpty` is true for null, "" and [];
+  - `concat` skips nulls.
+- Dates are `YYYY-MM-DD`, and `today` is the server's date, sent to the client in the load response.
+- Named rules come with PL/EN messages. Limits: depth ≤ 8, nodes ≤ 64, string literals ≤ 200 characters.
+- Done when a scratch C# program and a node script run the same 30-case file in the scratchpad and print equal
+  results. The case file and scripts are not committed.
 
-- **Shared files, one owner per wave:**
-  - `SecureDataSource.cs` belongs to S2;
-  - `acl.json` belongs to H1 (entities in N1, `actions` in N5);
-  - `FormsApi.cs` belongs to the lead in N6, then to S2 in N9;
-  - `RuleBasedPlanner.cs` belongs to S1 in N8.
-- **Builds:** each agent builds with its own `--artifacts-path .artifacts/<agent>`. Agents do not commit.
-- **Independent review:** R is a fresh Sonnet agent. It sees the code and docs, not the authors' reasoning.
-- **No dead ends:** if a node is blocked, its agent continues its own next node where possible, or reports back.
+## N3 Unit of work (B)
+- Files: `Core/Data/UnitOfWork.cs`, `SecureDataSource.Write(WriteSet, ctx)`, `IDataSource.Remove` +
+  `IDataSource.Transaction(Action)`, `InMemoryCrmContext`.
+- Phase 1, check everything before touching anything:
+  - entity grant;
+  - row visible (Read scope) and allowed (Create/Update scope);
+  - each field `Visible` for the role: Masked or Hidden gives 403 with the field named;
+  - JSON converts to the CLR type via `FieldMeta.Property`;
+  - version equals the current one, else `WriteConflict` with mine vs theirs per field.
+- Phase 2, apply under one write lock:
+  - keep a memento of the old property values;
+  - creates get keys, and children get the parent's new key via `ParentKey`;
+  - bump `Version`.
+- Phase 3: re-check the scope of every touched row and roll back fully on any failure.
+- Returns a `FormDiff` with localized labels.
+- Done when a scratch program shows:
+  - an allowed write applied;
+  - a masked field refused;
+  - an out-of-scope row refused;
+  - a stale version giving a conflict;
+  - a failing third change rolling back the first two.
 
-## Demo script
+## N5 Commands (C)
+- Files: `Crm/Commands/*.cs`, `CrmApp` registration, `acl.json` `actions`.
+- `lookupPostalCode`: a static table of about 30 PL codes → city.
+- `checkDuplicates`: contacts with the same e-mail or phone **among rows visible to the user only**, returned as
+  warnings with links.
+- `normalizePhone`: to the +48 format.
+- `notifyOwner`: on save, through the existing `Outbox` (undoable).
+- Done when each command runs from a scratch program under anna, ewa and marta, with marta refused.
 
-1. Ewa (sales) opens *Klienci*, ⋯ on a customer → "Edytuj kontakt z adresem":
-   - she changes the postal code, and the city fills in from the lookup;
-   - she ticks "billing same as correspondence", and the billing section hides;
-   - she types an e-mail that already exists, and a duplicate warning appears with a link;
-   - on Save she sees the diff (contact 2 fields, address 3 fields), and the change is recorded in the audit.
-2. Ewa pastes an e-mail signature, and the contact and address are filled as suggestions. She accepts them and saves.
-3. Jan builds a form at ✨ on the customers list: "szybkie dodanie klienta z kontaktem i adresem, NIP wymagany dla firm".
-4. Concurrency: Michał and Ewa edit the same contact. The second save gets a field-level conflict.
-5. Marta (employee) tries to open the form and is refused with a reason. A manager sees the personal phone masked and read-only.
-6. Everything again in EN.
+## N4 Form validator (C)
+- File: `Core/Forms/FormValidator.cs`.
+- Parts:
+  - every part resolves through `Relation` / `Children`;
+  - depth 1 and at most 3 parts.
+- Fields:
+  - every field is readable; masked or hidden fields become read-only or are removed, with a reason;
+  - a field required for a create is not allowed by the role → refuse.
+- Expressions: type-checked via N2, and refs only to fields in the form.
+- Commands: they exist and are granted.
+- Limits: 40 fields, 8 sections, 5 commands, 50 rows per sub-list. Reasons in PL/EN.
+- Output: a *filtered spec per role* plus `fieldStates`.
+- Done when the demo spec is valid for ewa, refused with reasons for marta, and shown to piotr with `mobilePhone`
+  read-only.
+
+## N7 Renderer (D)
+- Files: `frontends/js/forms-dialog.js`, `forms-fields.js`, `forms.css`, `i18n.js` keys.
+- A native `<dialog>` with:
+  - sections in 1–2 columns;
+  - field types text, number, date, enum (select), bool;
+  - a sub-list table for `many` parts (add, remove, edit row).
+- Live rules through `forms-expr.js`: visible, required, read-only, compute, validate.
+- Inline errors, command buttons and on-change commands (debounced).
+- Diff confirmation before submit, and a conflict screen (mine vs theirs, choose per field, resubmit).
+- Paste-and-fill box (calls `/fill`, marks suggested fields until accepted). The whole dialog works in PL/EN.
+- Opened from row ⋯, the banner and the menu via the hooks in `anchors-render.js`.
+- Until N2 lands, use a stub that evaluates everything as visible and valid.
+- Done when `node --check` passes on `.mjs` copies, and with N6 running the demo form opens, reacts and saves.
+
+## N6 Engine + endpoints (lead)
+- Files: `Core/Forms/FormEngine.cs`, `FormStore.cs` (like `TileStore`, `<views dir>/forms.json`),
+  `Server/FormsApi.cs`, `CrmApp.cs`, `AnchorsApi.cs` (rowForms / bannerForms / menu forms),
+  `Crm/starter-forms.json`.
+- Load:
+  - the aggregate for `rowId` through `SecureDataSource.Open` per part;
+  - values masked as the ACL says;
+  - `_version` per row.
+- Evaluate and submit:
+  - the server recomputes `compute` and ignores client values for computed fields;
+  - a changed read-only field gives 422;
+  - validations run, then on-save commands, then the `WriteSet` goes to `SecureDataSource.Write`.
+- Starter forms:
+  - "Kontakt z adresem" (edit; ⋯ on customers rows);
+  - "Szybkie dodanie klienta" (create; banner on customers).
+- Done when a curl walk-through as ewa passes: load, change the postal code, evaluate (city filled), preview (diff),
+  submit, and submit again with the old version (409).
+
+## N8 Copilot + paste-and-fill (A)
+- Files: `Copilot/FormPlan.cs` (prompt and JSON schema), OpenCode/Claude `IFormPlanner` + `IFormFiller`,
+  `RuleBasedPlanner` (demo sentences).
+- The endpoint `POST /api/copilot/form` is added by A inside `FormsApi.cs` (owned by A for this node only).
+- The place is fixed by the server, as with anchors.
+- Fill returns suggestions only and never writes. Values go through the validator rules on the client and the server.
+- Done when, live through opencode:
+  - "edytuj kontakt z adresem, adres do faktur tylko dla firm" builds a valid form;
+  - "szybkie dodanie klienta z kontaktem, NIP wymagany dla firm" builds a valid form;
+  - a pasted e-mail signature fills the contact and address suggestions; both PL and EN.
+
+## N9 Robust write (B)
+- Files: `UnitOfWork.cs`, `Core/Forms/Audit.cs` (+ `<views dir>/audit.json`), `FormsApi.cs` (`GET /api/audit?entity&id`).
+- Conflicts field by field: a change that touched different fields is merged automatically, and the same field gives
+  409 with mine and theirs.
+- Sub-list add, remove and update in one write set.
+- Audit entries record who, when, form, and the field-level old → new values, with masked values never stored in clear.
+- Done when, through curl, ewa and michal (both sales) edit the same contact:
+  - with different fields, both saves land;
+  - with the same field, the second save gets a 409;
+  - the audit shows the entries.
+
+## N10 Steps (C) and N10u Steps UI (D)
+- C (`Core/Forms/Steps.cs`, validator rules):
+  - steps reference existing sections;
+  - `visibleWhen` per step;
+  - validation per step plus everything at submit;
+  - starter wizard "Zmiana adresu": new address → valid from → if the city changes, `notifyOwner`.
+- D (`forms-steps.js`): step bar, Back/Next with per-step validation, a summary with the diff, then submit.
+- Done when the wizard runs end to end in the browser.
+
+## N11 Reviews (report only)
+- **N11a (A)** attacks B's and the lead's write path:
+  - writes outside scope;
+  - masked or hidden fields smuggled into values;
+  - forged `_id` (another customer's contact) and forged versions;
+  - computed values sent by the client;
+  - read-only changes;
+  - creates with a foreign `ParentKey`;
+  - commands outside the ACL;
+  - `checkDuplicates` leaking invisible rows;
+  - marta, piotr and EN.
+- **N11b (B)** attacks A's code:
+  - expression edge cases (null, deep or huge ASTs, type errors, C# vs JS divergence);
+  - the copilot smuggling a place or unknown commands;
+  - paste-and-fill writing without Save, or injection in the pasted text.
+- Both run the demo script live and return ranked defects with reproductions.
+
+## N12 Fixes and docs (lead)
+- Fix or reassign the defects.
+- Rewrite `docs/FORMS-PLAN.md` to this 4-agent version with a status section.
+- Update README (Forms section), CONCEPT and PITCH (the demo now includes editing).
+- Add LOG.md entries and commit.
+
+## Ownership (no concurrent edits)
+- `SecureDataSource.cs`, `UnitOfWork.cs`: B.
+- `acl.json`, `Entities.cs`, `CrmModel.cs`, `CrmSeed.cs`: C.
+- `forms-expr.js`, `Expr*.cs`: A.
+- `forms-*.js` (except expr): D.
+- `FormsApi.cs`:
+  - lead in N6;
+  - A in N8 (the copilot endpoint only);
+  - B in N9 (audit only);
+  - these nodes run at the same time, so A and B **add separate files** (`FormsCopilotApi.cs`,
+    `FormsAuditApi.cs`) mapped from `AliveServer.cs`, and the lead merges.
+- `RuleBasedPlanner.cs`: A. `AnchorsApi.cs`: lead.
+
+## Verification (end to end)
+1. `dotnet build Alive.slnx` and `dotnet test tests/Alive.Tests` pass (107) after every node.
+2. Demo script, live with `run` (opencode) and with `-Planner rules`, in the browser:
+   1. Ewa, customers, ⋯ "Edytuj kontakt z adresem":
+      - the postal code fills the city;
+      - "billing same as correspondence" hides the billing section;
+      - a duplicate e-mail gives a warning with a link;
+      - Save shows the diff, and the change appears in the audit.
+   2. Ewa pastes a signature; the suggestions are accepted, then saved.
+   3. Jan builds a form at ✨ on the customers banner with the copilot: "szybkie dodanie klienta… NIP wymagany dla
+      firm".
+   4. Ewa and Michał edit the same contact: different fields both land; the same field gives a conflict screen.
+   5. Marta is refused with a reason. Piotr sees `mobilePhone` masked and read-only.
+   6. Everything again in EN.
+   7. The "Zmiana adresu" wizard runs end to end.
+3. The N11 reports have no open critical or high defects.

@@ -84,7 +84,7 @@ public sealed record TileAction
 
 public static class TileIcons
 {
-    public static readonly string[] All = ["mail", "calendar", "chart", "alert", "clock", "people", "money", "check"];
+    public static readonly string[] All = ["mail", "calendar", "chart", "alert", "clock", "people", "money", "check", "edit"];
     public static readonly string[] Faces = ["counter", "sentence", "bars", "countdown", "list", "badge", "action"];
 }
 

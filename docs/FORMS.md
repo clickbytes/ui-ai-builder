@@ -57,3 +57,28 @@ delivery; street, postal code, city, country; owner: a customer or a contact), `
 - Every write goes through the ACL per entity, row and field; the server recomputes rules and validations.
 - Commands run under the user's ACL; their effects show in the diff before saving.
 - Limits: fields per form, parts per aggregate, commands per form, rows per sub-list.
+
+## Contract (N0)
+
+Types: `src/Alive.Core/Forms/Contract.cs` (FormSpec, parts, sections, fields, rules, commands, steps, expression
+AST, values payload, unit-of-work types, command catalog, copilot interfaces). Schema: `ChildMeta` (inverse 1:N
+relations, `EntityMeta.Children`) and `EntityMeta.VersionProperty` in `src/Alive.Core/Metadata/Schema.cs`.
+
+### HTTP
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /api/forms` | – | the user's board forms `[{id, title, icon, mode, state}]` |
+| `GET /api/forms/{id}/load?rowId=` | – | `{form (spec filtered for the role, localized), values, fieldStates {path: {readOnly, masked, reason}}, today}`; create mode: no rowId, defaults applied |
+| `POST /api/forms/{id}/evaluate` | `{rowId?, values}` | `{values (computed recomputed), states {path: {visible, required, readOnly}}, errors [{path, message}]}` |
+| `POST /api/forms/{id}/commands/{name}` | `{rowId?, values, index?}` | `{set {path: value}, warnings, links}` |
+| `POST /api/forms/{id}/preview` | `{rowId?, values}` | `{diff}` or 422 `{errors}` |
+| `POST /api/forms/{id}/submit` | `{rowId?, values}` | `{diff, rootId}`; 422 `{errors}`; 409 `{conflict: {entity, id, fields [{field, label, mine, theirs}]}}`; 403/404 like views |
+| `POST /api/forms/{id}/save` | `{title?}` | keeps a draft |
+| `DELETE /api/forms/{id}` | – | 204 |
+| `POST /api/copilot/form` | `{intent, anchor {target, screen, rowId?, section?}}` | `{form (draft id), preview}`; 422 `{reasons}` |
+| `POST /api/forms/{id}/fill` | `{text}` | `{suggestions {path: value}}`: never written until submit |
+| `GET /api/audit?entity=&id=` | – | field-level history visible to the user |
+
+Anchors: `GET /api/screens/{id}/anchors` gains `rowForms [{formId, title, icon, rows}]` (row ⋯) and
+`bannerForms [{formId, title, icon}]` (create forms above the list); `GET /api/menu/anchors` gains `forms`.

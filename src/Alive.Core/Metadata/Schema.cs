@@ -24,6 +24,12 @@ public sealed record FieldMeta(
 /// <summary>A navigation from one entity to another, e.g. Absence.employee -> Employee.</summary>
 public sealed record RelationMeta(string Name, string Label, string Target, string Navigation);
 
+/// <summary>
+/// The inverse of a relation: the rows of <see cref="Target"/> whose <see cref="ForeignKey"/> (CLR property, an int id)
+/// points at this row, e.g. customers.contacts -> contacts via CustomerId. Used by forms to edit 1:N parts.
+/// </summary>
+public sealed record ChildMeta(string Name, string Label, string Target, string ForeignKey);
+
 /// <summary>An entity with an "from-to" period; enables the <c>period overlaps</c> filter.</summary>
 public sealed record PeriodMeta(string From, string To);
 
@@ -35,6 +41,12 @@ public sealed record EntityMeta
     public required Type ClrType { get; init; }
     public required IReadOnlyList<FieldMeta> Fields { get; init; }
     public IReadOnlyList<RelationMeta> Relations { get; init; } = [];
+
+    /// <summary>Inverse (1:N) relations, e.g. a customer's contacts.</summary>
+    public IReadOnlyList<ChildMeta> Children { get; init; } = [];
+
+    /// <summary>CLR int property bumped on every write (optimistic concurrency); null = not versioned.</summary>
+    public string? VersionProperty { get; init; }
 
     /// <summary>CLR path to the id of the employee who owns a row (row scope "self", masking exception).</summary>
     public string? OwnerPath { get; init; }
@@ -49,6 +61,7 @@ public sealed record EntityMeta
 
     public FieldMeta? Field(string name) => Fields.FirstOrDefault(f => f.Name == name);
     public RelationMeta? Relation(string name) => Relations.FirstOrDefault(r => r.Name == name);
+    public ChildMeta? Child(string name) => Children.FirstOrDefault(c => c.Name == name);
 }
 
 /// <summary>The data model the framework may compose views from.</summary>
@@ -112,6 +125,14 @@ public sealed class DataSchema
                 if (PropertyPath.Find(e.ClrType, r.Navigation) is null)
                     problems.Add($"{e.Name}.{r.Name}: no navigation '{r.Navigation}'");
             }
+            foreach (var c in e.Children)
+            {
+                if (Find(c.Target) is not { } target) problems.Add($"{e.Name}.{c.Name}: unknown child target '{c.Target}'");
+                else if (PropertyPath.Find(target.ClrType, c.ForeignKey) is not { } fk || (fk != typeof(int) && fk != typeof(int?)))
+                    problems.Add($"{e.Name}.{c.Name}: no int foreign key '{c.ForeignKey}' on {target.ClrType.Name}");
+            }
+            if (e.VersionProperty is { } v && PropertyPath.Find(e.ClrType, v) != typeof(int))
+                problems.Add($"{e.Name}: version property '{v}' is not an int");
             foreach (var p in new[] { e.OwnerPath, e.DepartmentPath, e.KeyProperty })
                 if (p is not null && PropertyPath.Find(e.ClrType, p) is null)
                     problems.Add($"{e.Name}: no property path '{p}'");
