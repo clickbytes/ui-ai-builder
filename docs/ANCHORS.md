@@ -120,13 +120,14 @@ C# types: `src/Alive.Core/Anchors/Contract.cs`; `TileSpec.Anchor`, `TileSpec.Bad
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/screens/{id}/anchors` | | `{ slots:[{target, field?, suggestions:[...]}], banner:[TileCard], columns:{ "<field>": [{tileId, title, badges:[{rowId, tone, text}]}] }, rowDetails:[{tileId, title, icon}], rowActions:[{tileId, title, label}] }` badges are for the rows of the screen's default run (args as for the screen run in the query string `?args=` is not used: badges use the screen defaults) |
+| `GET /api/screens/{id}/anchors` | | `{ slots:[{target, field?, suggestions:[...]}], banner:[TileCard], columns:{ "<field>": [{tileId, title, badges:[{rowId, tone, text}]}] }, rowDetails:[{tileId, title, icon, showWhen, rows:[rowId]}], rowActions:[{tileId, title, label, showWhen, rows:[rowId]}], selectionActions:[{tileId, title, label}] }` badges and `rows` are for the screen's default run (no `?args=`). `rows` = the screen rows the item applies to: all of them without `showWhen`, else those where every condition holds (conditions are filters on columns of the screen's view, max 3) |
 | `POST /api/screens/{id}/anchors/badges` | `{args?}` | `{ columns:{...} }` as above, for a re-run with date args |
-| `POST /api/screens/{id}/rows/{rowId}/anchors/{tileId}/run` | `{args?}` | tile detail as `GET /api/tiles/{id}` (sensor bound to the row; 404 when the row is not visible) |
+| `POST /api/screens/{id}/rows/{rowId}/anchors/{tileId}/run` | `{args?}` | tile detail as `GET /api/tiles/{id}` (sensor bound to the row; 404 when the row is not visible or not in the item's `showWhen`) |
 | `POST /api/screens/{id}/rows/{rowId}/anchors/{tileId}/actions/{index}/preview` / `execute` | `{rowIds?}` | as for tiles; for row actions rowIds defaults to the anchored row |
-| `POST /api/copilot/anchor` | `{intent, anchor:{target, screen, field?, rowId?, rowIds?}}` | draft: `{tile:{id,title,state:"draft",...}, spec, preview}`; `preview` by target: row detail = tile detail; column = `{badges:[...]}` over the screen rows; row action = `{effects:[...]}` for the row; banner = TileCard; 422 `{reasons}` |
+| `POST /api/copilot/anchor` | `{intent, anchor:{target, screen, field?, rowId?, rowIds?, section?}}` (menu: `section`, kept as the item's section) | draft: `{tile:{id,title,state:"draft",...}, spec, preview}`; `preview` by target: row detail = tile detail; column = `{badges:[...]}` over the screen rows; row action = `{effects:[...]}` for the row; banner = TileCard; 422 `{reasons}` |
 | `POST /api/tiles/{id}/save`, `DELETE /api/tiles/{id}` | | as for tiles (anchored tiles are tiles) |
-| `POST /api/screens/{id}/selection/actions/preview` / `execute` | `{intent? , tileId?, actionIndex?, rowIds}` | one-off action over ticked rows (N8) |
+| `POST /api/screens/{id}/selection/preview` / `/selection/execute` | `{tileId, rowIds}` (1–50 visible rows) | action 0 of a saved or draft `screen.selection` tile on this screen, over the ticked rows its sensor reads (`$rows`); execute of a draft removes it |
+| `GET /api/menu/anchors` | | `{ slots:[{target:"menu", suggestions}], items:[{tileId, title, icon, section}] }`; `section` = the item's `anchor.field`, the menu group (1–40 chars, max 3 per section); opening an item is `GET /api/tiles/{id}` |
 
 TileCard = an element of `GET /api/tiles`. Anchored tiles do **not** appear on the board (`GET /api/tiles` lists
 only tiles with no anchor or target `board`). Limits: 3 items per slot (per column, per banner, per row slot).

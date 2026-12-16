@@ -11,7 +11,8 @@ namespace Alive.Core.Tiles;
 /// Checks a tile before it is saved or run: the sensor through <see cref="SpecValidator"/>, the face kind and its
 /// fields, autonomy, every action (known, granted to the role, applicable to the sensor, placeholders visible),
 /// and the anchor: the place must be in the catalog, the face must fit it (a column takes a badge, a row action or
-/// the selection an action, the other places normal faces), and anchor conditions and badge rules use visible fields.
+/// the selection an action, the other places normal faces), row places filter on the bound row ($row / $rows), and
+/// "shows when" conditions use columns of the screen's view, while badge rules use visible fields of the view.
 /// All reasons are collected and refused together, in the user's language.
 /// </summary>
 /// <param name="anchors">The application's catalog of anchor places; without it anchored tiles that name a screen are refused.</param>
@@ -25,11 +26,16 @@ public sealed class TileValidator(
     public const int MaxActions = 3;
     public const int MaxAutonomy = 2;
     public const int MaxShowWhen = 3;
+    public const int MaxSectionLength = 40;
 
     private readonly BadgeValidator badges = new(schema, acl);
 
-    /// <summary>Returns the tile when valid; throws <see cref="SpecRejectedException"/> with the reasons otherwise.</summary>
-    public TileSpec Validate(TileSpec tile, UserContext ctx)
+    /// <summary>
+    /// Returns the tile when valid; throws <see cref="SpecRejectedException"/> with the reasons otherwise.
+    /// <paramref name="screenColumns"/>: the columns of the screen the anchor sits on. A "shows when" condition must use
+    /// one of them, because the row is evaluated over the screen's values; null allows any visible field of the source.
+    /// </summary>
+    public TileSpec Validate(TileSpec tile, UserContext ctx, IReadOnlyCollection<string>? screenColumns = null)
     {
         var reasons = new List<string>();
         if (string.IsNullOrWhiteSpace(tile.Title) || tile.Title.Length > 80)
@@ -63,7 +69,7 @@ public sealed class TileValidator(
             CheckFace(tile, entity, ctx, reasons);
             CheckActions(tile, entity, ctx, reasons);
         }
-        CheckAnchor(tile, ctx, reasons);
+        CheckAnchor(tile, ctx, reasons, screenColumns);
         if (reasons.Count > 0) throw new SpecRejectedException(reasons);
         return tile;
     }
@@ -148,7 +154,7 @@ public sealed class TileValidator(
     /// action, and the other places normal faces. Badges and actions need a place; a badge rule needs the badge face.
     /// The place is looked up in the application's catalog, so the copilot cannot invent one.
     /// </summary>
-    private void CheckAnchor(TileSpec tile, UserContext ctx, List<string> reasons)
+    private void CheckAnchor(TileSpec tile, UserContext ctx, List<string> reasons, IReadOnlyCollection<string>? screenColumns)
     {
         var kind = tile.Face.Kind;
         if (tile.Badge is not null && kind != "badge")
@@ -198,10 +204,21 @@ public sealed class TileValidator(
         if (kind == "badge" && tile.Actions.Count > 0)
             reasons.Add(Localizer.Pick(ctx, "tarcza 'badge' nie ma akcji", "the 'badge' face has no actions"));
 
-        if (target != AnchorTargets.Column && anchor.Field is not null)
+        // A menu item's field is its section (the name of the menu group it sits in).
+        if (target == AnchorTargets.Menu)
+        {
+            if (string.IsNullOrWhiteSpace(anchor.Field) || anchor.Field.Length > MaxSectionLength)
+                reasons.Add(Localizer.Pick(ctx,
+                    $"dział menu musi mieć od 1 do {MaxSectionLength} znaków",
+                    $"the menu section must be 1 to {MaxSectionLength} characters"));
+        }
+        else if (target != AnchorTargets.Column && anchor.Field is not null)
             reasons.Add(Localizer.Pick(ctx,
                 $"pole kotwicy dotyczy tylko kolumny, a miejsce to '{target}'",
                 $"the anchor field applies only to a column, and the place is '{target}'"));
+
+        if (target is AnchorTargets.RowDetail or AnchorTargets.RowAction or AnchorTargets.Selection)
+            CheckBinding(tile, target, ctx, reasons);
 
         if (target is not (AnchorTargets.Board or AnchorTargets.Menu) && string.IsNullOrWhiteSpace(anchor.Screen))
         {
@@ -239,12 +256,25 @@ public sealed class TileValidator(
         if (slot is not null)
         {
             if (schema.Find(slot.Entity) is { } rowEntity)
-                reasons.AddRange(badges.CheckConditions(anchor.ShowWhen, rowEntity, null, ctx));
+                reasons.AddRange(badges.CheckConditions(anchor.ShowWhen, rowEntity, screenColumns, ctx));
             else
                 reasons.Add(Localizer.Pick(ctx,
                     $"nieznane źródło '{slot.Entity}' miejsca '{target}'",
                     $"unknown source '{slot.Entity}' of the place '{target}'"));
         }
+    }
+
+    /// <summary>
+    /// A row panel or row action reads the anchored row, and a selection the ticked rows: its sensor must filter on
+    /// <c>$row</c> (or <c>$rows</c>). Without it the tile would show or act on rows nobody chose.
+    /// </summary>
+    private static void CheckBinding(TileSpec tile, string target, UserContext ctx, List<string> reasons)
+    {
+        var token = target == AnchorTargets.Selection ? "$rows" : "$row";
+        if (tile.View.Filters.Any(f => SpecValidator.BoundRowsToken(f.Value) == token)) return;
+        reasons.Add(Localizer.Pick(ctx,
+            $"miejsce '{target}' wymaga filtra na '{token}' w źródle, bo kafelek ma być powiązany z wybranym wierszem",
+            $"the place '{target}' needs a filter on '{token}' in its source, so the tile is bound to the chosen row"));
     }
 
     /// <summary>A badge column: the field must be one the catalog allows for the place, and visible to the role.</summary>

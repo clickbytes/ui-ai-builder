@@ -15,8 +15,8 @@ namespace Alive.Server;
 
 /// <summary>
 /// Anchored items (docs/ANCHORS.md): tiles that live at a place of a screen (banner, row panel, row action,
-/// column badge, selection) instead of the board. The place comes from the application's catalog, the row from
-/// the server's binding; the copilot only fills in what is built there.
+/// column badge, selection) or in the menu, instead of the board. The place comes from the application's catalog,
+/// the rows from the server's binding; the copilot only fills in what is built there.
 /// </summary>
 internal static class AnchorsApi
 {
@@ -27,7 +27,7 @@ internal static class AnchorsApi
         var seeded = new HashSet<int>();
         var seedLock = new object();
 
-        // Demo anchors (starter-anchors.json) become the user's own saved items the first time a screen is opened.
+        // Demo anchors (starter-anchors.json) become the user's own saved items the first time a screen or the menu is opened.
         void Seed(UserContext ctx)
         {
             lock (seedLock)
@@ -35,7 +35,11 @@ internal static class AnchorsApi
                 if (!seeded.Add(ctx.UserId) || store.ForOwner(ctx).Any(t => !TilesApi.IsBoard(t.Spec))) return;
                 foreach (var (_, tile) in StarterAnchors.Load().Where(s => s.Login == ctx.Login))
                 {
-                    try { store.Add(ctx, crm.ValidateAnchored(tile, ctx).Tile, TileState.Saved, crm.Clock.GetUtcNow()); }
+                    try
+                    {
+                        var bound = crm.BindFor(tile, ctx, null);
+                        store.Add(ctx, crm.TileValidator.Validate(tile, bound, ColumnsOf(tile.Anchor, ctx)), TileState.Saved, crm.Clock.GetUtcNow());
+                    }
                     catch (Exception e) when (e is SpecRejectedException or NotFoundException or AccessDeniedException) { }
                 }
             }
@@ -43,16 +47,40 @@ internal static class AnchorsApi
 
         Screen ScreenOf(string id, UserContext ctx) => crm.Screen(id, ctx) ?? throw new NotFoundException($"screen {id}");
 
+        // The columns of the screen an anchor sits on, for the "shows when" check (null for the menu and the board).
+        IReadOnlyCollection<string>? ColumnsOf(Anchor? anchor, UserContext ctx) =>
+            anchor?.Screen is { } screen && crm.Screen(screen, ctx) is { } found ? found.Spec.Columns : null;
+
+        // The screen's rows as the user sees them (its own spec, default arguments). "Shows when" is evaluated over these.
+        ViewResult ScreenRows(Screen screen, UserContext ctx) => crm.Engine.Execute(screen.Spec, ctx);
+
+        // The ids of the rows a tile's sensor reads for this context (the bound rows, optional date arguments).
+        IReadOnlyList<int> SensorRows(SavedTile t, UserContext bound, IReadOnlyDictionary<string, DateRange>? args = null) =>
+            crm.Tiles.Run(t.Spec, bound, args).Result.Rows.Select(r => (int)r[ViewEngine.KeyColumn]!).ToList();
+
         IEnumerable<SavedTile> At(string screen, UserContext ctx, string? target = null) =>
             store.ForOwner(ctx).Where(t => t.State == TileState.Saved && t.Spec.Anchor is { } a && a.Screen == screen
                 && (target is null || a.Target == target));
 
-        SavedTile OwnedAt(int tileId, string screen, UserContext ctx)
+        // A tile at this place of this screen (saved or draft), otherwise 404: one place cannot be driven through another.
+        SavedTile Anchored(int tileId, string screen, string target, UserContext ctx)
         {
             var t = store.Find(tileId, ctx) ?? throw new NotFoundException($"tile {tileId}");
-            if (t.Spec.Anchor?.Screen != screen) throw new NotFoundException($"tile {tileId}");
+            if (t.Spec.Anchor is not { } a || a.Screen != screen || a.Target != target) throw new NotFoundException($"tile {tileId}");
             return t;
         }
+
+        // "Shows when": a row the conditions do not hold for is refused like a row the user cannot see.
+        void RequireShows(SavedTile t, Screen screen, int rowId, UserContext ctx)
+        {
+            var when = t.Spec.Anchor!.ShowWhen;
+            if (when.Count == 0) return;
+            if (!ShowWhen.Shows(when, ScreenRows(screen, ctx), rowId, ctx, crm.Today))
+                throw new NotFoundException($"{screen.Spec.Entity} #{rowId}");
+        }
+
+        string ActionLabel(SavedTile t, UserContext ctx) =>
+            t.Spec.Actions.Count > 0 ? t.Spec.Actions[0].LabelFor(ctx) : TilesApi.Title(t.Spec, ctx);
 
         object Columns(string screen, UserContext ctx, RunRequest? body) =>
             At(screen, ctx, AnchorTargets.Column)
@@ -79,21 +107,28 @@ internal static class AnchorsApi
             var slots = crm.AnchorTargets.For(id, ctx).SelectMany(s => s.Target == AnchorTargets.Column
                 ? s.Fields.Select(f => (object)new { s.Target, field = f, suggestions = crm.AnchorTargets.Suggestions(s, f, ctx) })
                 : [new { s.Target, field = (string?)null, suggestions = crm.AnchorTargets.Suggestions(s, null, ctx) }]);
+            var rows = ScreenRows(screen, ctx);
             return new
             {
                 screen = screen.Id,
                 slots,
                 banner = At(id, ctx, AnchorTargets.Banner).Select(t => TilesApi.Card(crm, t, ctx)),
                 columns = Columns(id, ctx, null),
+                // rows: the ids of the screen's rows the item applies to (all of them when it has no "shows when").
                 rowDetails = At(id, ctx, AnchorTargets.RowDetail).Select(t => new
                 {
                     tileId = t.Id, title = TilesApi.Title(t.Spec, ctx), t.Spec.Icon, showWhen = t.Spec.Anchor!.ShowWhen,
+                    rows = ShowWhen.RowsFor(t.Spec.Anchor!.ShowWhen, rows, ctx, crm.Today),
                 }),
                 rowActions = At(id, ctx, AnchorTargets.RowAction).Select(t => new
                 {
-                    tileId = t.Id, title = TilesApi.Title(t.Spec, ctx),
-                    label = t.Spec.Actions.Count > 0 ? t.Spec.Actions[0].LabelFor(ctx) : TilesApi.Title(t.Spec, ctx),
-                    showWhen = t.Spec.Anchor!.ShowWhen,
+                    tileId = t.Id, title = TilesApi.Title(t.Spec, ctx), label = ActionLabel(t, ctx), showWhen = t.Spec.Anchor!.ShowWhen,
+                    rows = ShowWhen.RowsFor(t.Spec.Anchor!.ShowWhen, rows, ctx, crm.Today),
+                }),
+                // Saved selection actions can be reused on ticked rows (POST .../selection/preview and /execute).
+                selectionActions = At(id, ctx, AnchorTargets.Selection).Select(t => new
+                {
+                    tileId = t.Id, title = TilesApi.Title(t.Spec, ctx), label = ActionLabel(t, ctx),
                 }),
             };
         });
@@ -105,13 +140,14 @@ internal static class AnchorsApi
             return new { columns = Columns(id, ctx, body) };
         });
 
-        // A row panel or row action runs with the row bound by the server (404 when the row is not visible).
+        // A row panel runs with the row bound by the server (404 when the row is not visible or not shown).
         api.MapPost("/screens/{id}/rows/{rowId:int}/anchors/{tileId:int}/run", (string id, int rowId, int tileId, RunRequest? body, HttpContext http) =>
         {
             var ctx = user(http);
             var screen = ScreenOf(id, ctx);
-            var t = OwnedAt(tileId, id, ctx);
+            var t = Anchored(tileId, id, AnchorTargets.RowDetail, ctx);
             var bound = crm.Binder.Bind(ctx, screen.Spec.Entity, [rowId]);
+            RequireShows(t, screen, rowId, ctx);
             return TilesApi.TileDetail(crm, store.Used(t.Id, ctx), bound, body);
         });
 
@@ -138,15 +174,59 @@ internal static class AnchorsApi
         (SavedTile Tile, UserContext Bound, IReadOnlyList<int> Rows) RowAction(string id, int rowId, int tileId, ActionRequest body, UserContext ctx)
         {
             var screen = ScreenOf(id, ctx);
-            var t = store.Find(tileId, ctx) ?? throw new NotFoundException($"tile {tileId}");
-            if (t.Spec.Anchor?.Screen != id) throw new NotFoundException($"tile {tileId}");
+            var t = Anchored(tileId, id, AnchorTargets.RowAction, ctx);
             var bound = crm.Binder.Bind(ctx, screen.Spec.Entity, [rowId]);
-            // Default: every row of the bound sensor (for a row action that is the row itself).
+            RequireShows(t, screen, rowId, ctx);
+            // Default: the rows of the tile's sensor for this row (for a row action on the row's own entity, the row itself).
             IReadOnlyList<int> rows = body.RowIds is { Length: > 0 } ids
                 ? ids
-                : crm.Tiles.Run(t.Spec, bound, ViewEngine.ParseArgs(body.Args)).Result.Rows.Select(r => (int)r[ViewEngine.KeyColumn]!).ToList();
+                : SensorRows(t, bound, ViewEngine.ParseArgs(body.Args));
             return (t, bound, rows);
         }
+
+        // Selection (docs/ANCHORS.md): a one-off action over the ticked rows. The rows are bound by the server (404 when
+        // one is not visible, 422 above 50). Action 0 runs over the rows the tile's sensor reads for them ($rows).
+        (SavedTile Tile, UserContext Bound, IReadOnlyList<int> Ids) Selection(string id, SelectionRequest body, UserContext ctx)
+        {
+            var screen = ScreenOf(id, ctx);
+            var t = Anchored(body.TileId, id, AnchorTargets.Selection, ctx);
+            var ids = body.RowIds ?? [];
+            var bound = crm.Binder.Bind(ctx, screen.Spec.Entity, ids);
+            return (t, bound, ids);
+        }
+
+        api.MapPost("/screens/{id}/selection/preview", (string id, SelectionRequest body, HttpContext http) =>
+        {
+            var (t, bound, ids) = Selection(id, body, user(http));
+            var plan = crm.Tiles.Preview(t.Spec, 0, ids, bound);
+            return new { effects = plan.Effects, notes = plan.Notes };
+        });
+
+        api.MapPost("/screens/{id}/selection/execute", (string id, SelectionRequest body, HttpContext http) =>
+        {
+            var ctx = user(http);
+            var (t, bound, ids) = Selection(id, body, ctx);
+            var outcome = crm.Tiles.Execute(t.Id, t.Spec, 0, ids, bound);
+            // A draft is a one-off: once it has run it is removed, since nothing is kept unless the user asked.
+            if (t.State == TileState.Saved) store.Used(t.Id, ctx);
+            else store.Remove(t.Id, ctx);
+            return outcome;
+        });
+
+        // Menu: the user's saved items with the menu target, each in its section (Anchor.Field). Opening one is GET /api/tiles/{id}.
+        api.MapGet("/menu/anchors", (HttpContext http) =>
+        {
+            var ctx = user(http);
+            Seed(ctx);
+            return new
+            {
+                slots = crm.AnchorTargets.For(CrmAnchorTargets.MenuScreen, ctx)
+                    .Select(s => new { s.Target, suggestions = crm.AnchorTargets.Suggestions(s, null, ctx) }),
+                items = store.ForOwner(ctx)
+                    .Where(t => t.State == TileState.Saved && t.Spec.Anchor?.Target == AnchorTargets.Menu)
+                    .Select(t => new { tileId = t.Id, title = TilesApi.Title(t.Spec, ctx), t.Spec.Icon, section = t.Spec.Anchor!.Field ?? "" }),
+            };
+        });
 
         // Sentence said at a place -> anchor copilot -> place fixed by the server -> validator with the row bound -> draft.
         api.MapPost("/copilot/anchor", async (AnchorRequest body, HttpContext http, CancellationToken ct) =>
@@ -161,14 +241,17 @@ internal static class AnchorsApi
 
             var a = body.Anchor;
             var target = a.Target;
-            var screenId = target == AnchorTargets.Menu ? "menu" : a.Screen;
+            var menu = target == AnchorTargets.Menu;
+            var screenId = menu ? CrmAnchorTargets.MenuScreen : a.Screen;
             if (!AnchorTargets.All.Contains(target) || target == AnchorTargets.Board || screenId is null)
                 throw new BusinessRuleException(TilesApi.Pick(ctx, "nieznane miejsce", "unknown place"));
             var slot = crm.AnchorTargets.Find(target, screenId, ctx) ?? throw new NotFoundException($"place {target} on {screenId}");
-            var screen = target == AnchorTargets.Menu ? null : ScreenOf(screenId, ctx);
-            if (target == AnchorTargets.Column && (a.Field is null || !slot.Fields.Contains(a.Field)))
+            var screen = menu ? null : ScreenOf(screenId, ctx);
+            // A menu item's field is its section: the menu group it sits in.
+            var field = menu ? a.Section : a.Field;
+            if (target == AnchorTargets.Column && (field is null || !slot.Fields.Contains(field)))
                 throw new BusinessRuleException(TilesApi.Pick(ctx, "tej kolumny nie można oznaczać", "this column cannot carry badges"));
-            if (At(screenId, ctx, target).Count(t => t.Spec.Anchor!.Field == a.Field) >= PerSlot)
+            if (At(screenId, ctx, target).Count(t => t.Spec.Anchor!.Field == field) >= PerSlot)
                 throw new BusinessRuleException(TilesApi.Pick(ctx,
                     $"w tym miejscu jest już {PerSlot} elementów; usuń któryś", $"this place already holds {PerSlot} items; remove one"));
 
@@ -184,7 +267,7 @@ internal static class AnchorsApi
 
             var place = new AnchorPlanContext(target, screenId, screen?.Spec.Title ?? "menu", slot.Entity,
                 screen is null ? default : JsonSerializer.SerializeToElement(screen.Spec, ViewSpec.Json),
-                a.Field, bound.Rows?.Label, rowIds.Count);
+                field, bound.Rows?.Label, rowIds.Count);
             var raw = await planner.PlanAnchorAsync(body.Intent, ctx, crm.Catalog(ctx), crm.ActionsFor(ctx), place, ct);
 
             TileSpec spec;
@@ -193,10 +276,10 @@ internal static class AnchorsApi
                 var parsed = raw.Deserialize<TileSpec>(TileSpec.Json)
                     ?? throw new SpecRejectedException([TilesApi.Pick(ctx, "pusty plan", "empty plan")]);
                 // The place is the server's, never the model's.
-                parsed = parsed with { Anchor = new Anchor { Target = target, Screen = screenId, Field = a.Field, ShowWhen = parsed.Anchor?.ShowWhen ?? [] } };
+                parsed = parsed with { Anchor = new Anchor { Target = target, Screen = screenId, Field = field, ShowWhen = parsed.Anchor?.ShowWhen ?? [] } };
                 if (target == AnchorTargets.Column)
                     parsed = parsed with { View = screen!.Spec, Face = new TileFace { Kind = "badge" }, Actions = [], Autonomy = 0 };
-                spec = crm.TileValidator.Validate(parsed, bound);
+                spec = crm.TileValidator.Validate(parsed, bound, screen?.Spec.Columns);
             }
             catch (SpecRejectedException e) { return Results.UnprocessableEntity(new { error = "rejected", reasons = e.Reasons, spec = raw }); }
             catch (JsonException e)
@@ -222,8 +305,7 @@ internal static class AnchorsApi
 
         object ActionPreview(SavedTile t, UserContext bound)
         {
-            var rows = crm.Tiles.Run(t.Spec, bound).Result.Rows.Select(r => (int)r[ViewEngine.KeyColumn]!).ToList();
-            var plan = crm.Tiles.Preview(t.Spec, 0, rows, bound);
+            var plan = crm.Tiles.Preview(t.Spec, 0, SensorRows(t, bound), bound);
             return new { effects = plan.Effects, notes = plan.Notes };
         }
     }
@@ -232,3 +314,4 @@ internal static class AnchorsApi
 public sealed record BadgeColumn(int TileId, string Title, IReadOnlyList<BadgeValue> Badges);
 public sealed record AnchorPlace(string Target, string? Screen, string? Field, int? RowId, int[]? RowIds, string? Section);
 public sealed record AnchorRequest(string Intent, AnchorPlace Anchor);
+public sealed record SelectionRequest(int TileId, int[]? RowIds);
