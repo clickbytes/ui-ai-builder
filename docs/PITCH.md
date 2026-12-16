@@ -32,6 +32,9 @@ Iteration of 2026-12-16 (5-minute timebox). Hypotheses, not validated with buyer
 6. **PL/EN switch and a local model (30 s).** The same in English; the copilot runs locally: *data does not leave the company.*
 7. **Close with numbers (1 min)**: see Proof points.
 
+**Update (anchors):** open the demo in a list the buyer recognises, not on the board: ✨ on Ewa's row
+("her leave and remind her"), ✨ on the close-date column ("red when overdue"). "Ask where you work."
+
 ## What must look good (demo build priorities)
 
 1. **Speed:** an answer in under 5 s (local model now 3–8 s); show progress ("I am reading the leave data you can see…").

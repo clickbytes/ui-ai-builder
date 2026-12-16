@@ -32,7 +32,7 @@ internal static class AnchorsApi
         {
             lock (seedLock)
             {
-                if (!seeded.Add(ctx.UserId) || store.ForOwner(ctx).Any(t => !TilesApi.IsBoard(t.Spec))) return;
+                if (!seeded.Add(ctx.UserId) || store.ForOwner(ctx).Any(t => !TilesApi.IsBoard(t.Spec) && t.State == TileState.Saved)) return;
                 foreach (var (_, tile) in StarterAnchors.Load().Where(s => s.Login == ctx.Login))
                 {
                     try
@@ -63,10 +63,11 @@ internal static class AnchorsApi
                 && (target is null || a.Target == target));
 
         // A tile at this place of this screen (saved or draft), otherwise 404: one place cannot be driven through another.
-        SavedTile Anchored(int tileId, string screen, string target, UserContext ctx)
+        SavedTile Anchored(int tileId, string screen, string target, UserContext ctx, string? orTarget = null)
         {
             var t = store.Find(tileId, ctx) ?? throw new NotFoundException($"tile {tileId}");
-            if (t.Spec.Anchor is not { } a || a.Screen != screen || a.Target != target) throw new NotFoundException($"tile {tileId}");
+            if (t.Spec.Anchor is not { } a || a.Screen != screen || (a.Target != target && a.Target != orTarget))
+                throw new NotFoundException($"tile {tileId}");
             return t;
         }
 
@@ -174,7 +175,7 @@ internal static class AnchorsApi
         (SavedTile Tile, UserContext Bound, IReadOnlyList<int> Rows) RowAction(string id, int rowId, int tileId, ActionRequest body, UserContext ctx)
         {
             var screen = ScreenOf(id, ctx);
-            var t = Anchored(tileId, id, AnchorTargets.RowAction, ctx);
+            var t = Anchored(tileId, id, AnchorTargets.RowAction, ctx, AnchorTargets.RowDetail); // panel actions too
             var bound = crm.Binder.Bind(ctx, screen.Spec.Entity, [rowId]);
             RequireShows(t, screen, rowId, ctx);
             // Default: the rows of the tile's sensor for this row (for a row action on the row's own entity, the row itself).
@@ -239,6 +240,8 @@ internal static class AnchorsApi
             if (planner is null)
                 throw new PlannerException(TilesApi.Pick(ctx, "ten copilot nie obsługuje dobudowywania w miejscu", "this copilot cannot build in place"));
 
+            if (body.Anchor is null || string.IsNullOrWhiteSpace(body.Anchor.Target))
+                throw new BusinessRuleException(TilesApi.Pick(ctx, "brak miejsca (anchor)", "no place given (anchor)"));
             var a = body.Anchor;
             var target = a.Target;
             var menu = target == AnchorTargets.Menu;
@@ -250,7 +253,27 @@ internal static class AnchorsApi
             // A menu item's field is its section: the menu group it sits in.
             var field = menu ? a.Section : a.Field;
             if (target == AnchorTargets.Column && (field is null || !slot.Fields.Contains(field)))
-                throw new BusinessRuleException(TilesApi.Pick(ctx, "tej kolumny nie można oznaczać", "this column cannot carry badges"));
+            {
+                // Explain why, like any refusal: masked or hidden for the role, or not a date, number or enum column.
+                var entity = crm.Data.Schema.Find(slot.Entity);
+                var resolved = entity is null || field is null ? null : crm.Data.Schema.Resolve(entity, field);
+                var label = resolved is null ? field ?? "?" : crm.Data.Schema.Text.L(resolved.Field.Label, ctx);
+                var masked = resolved is not null && crm.Acl.Column(ctx.Role, resolved) != ColumnRule.Visible;
+                return Results.UnprocessableEntity(new
+                {
+                    error = "rejected",
+                    reasons = new[]
+                    {
+                        masked
+                            ? TilesApi.Pick(ctx,
+                                $"pole „{label}” jest dla Twojej roli niewidoczne, więc nie mogę oznaczać wierszy według niego; mogę dodać plakietkę na innej kolumnie, np. dacie",
+                                $"the field '{label}' is not visible to your role, so I cannot mark rows by it; I can add a badge on another column, e.g. a date")
+                            : TilesApi.Pick(ctx,
+                                $"kolumnę „{label}” można oznaczać tylko, gdy jest datą, liczbą albo listą wartości",
+                                $"the column '{label}' can carry badges only when it is a date, a number or a list of values"),
+                    },
+                });
+            }
             if (At(screenId, ctx, target).Count(t => t.Spec.Anchor!.Field == field) >= PerSlot)
                 throw new BusinessRuleException(TilesApi.Pick(ctx,
                     $"w tym miejscu jest już {PerSlot} elementów; usuń któryś", $"this place already holds {PerSlot} items; remove one"));

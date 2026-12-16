@@ -397,5 +397,5 @@ public sealed class TileValidator(
         }
     }
 
-    private string RoleLabel(UserContext ctx) => acl.Role(ctx.Role)?.Label ?? ctx.Role;
+    private string RoleLabel(UserContext ctx) => acl.Role(ctx.Role)?.Label is { } label ? schema.Text.L(label, ctx) : ctx.Role;
 }

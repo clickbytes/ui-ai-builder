@@ -49,10 +49,14 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
         var empty = Directory.CreateTempSubdirectory("alive-opencode-");
         try
         {
+            // One deadline for the whole answer: a dead model must not cost the full timeout once per fallback model.
+            var deadline = DateTime.UtcNow + _timeout;
             foreach (var model in _models)
             {
+                var left = deadline - DateTime.UtcNow;
+                if (left <= TimeSpan.Zero) { errors.Add($"{model}: przekroczony czas"); break; }
                 string output;
-                try { output = await RunAsync(model, prompt, empty.FullName, ct); }
+                try { output = await RunAsync(model, prompt, empty.FullName, left, ct); }
                 catch (TimeoutException) { errors.Add($"{model}: przekroczony czas"); continue; }
                 catch (Exception e) when (e is not OperationCanceledException) { errors.Add($"{model}: {e.Message}"); continue; }
 
@@ -95,7 +99,7 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
         User request: {intent}
         """;
 
-    private async Task<string> RunAsync(string model, string prompt, string cwd, CancellationToken ct)
+    private async Task<string> RunAsync(string model, string prompt, string cwd, TimeSpan limit, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(_exe)
         {
@@ -116,7 +120,7 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
         var stdout = process.StandardOutput.ReadToEndAsync(ct);
         var stderr = process.StandardError.ReadToEndAsync(ct);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(_timeout);
+        timeout.CancelAfter(limit);
         try { await process.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

@@ -61,6 +61,16 @@ permission manifest and its recipe in plain language. Every user starts with til
 (`src/Alive.Crm/starter-tiles.json`); **+ Nowy kafelek** builds one from a sentence with the copilot.
 The PL | EN switch covers the UI, labels, validator reasons and copilot answers. Contract: `docs/TILES.md`.
 
+## Anchors: build where you work (✨)
+
+Every list screen has wand points: at a row, in a column header, by the screen title, on ticked rows, at a
+menu section (all visible with **✨ Dobuduj / Build here** in the top bar). The sentence said there is built
+*for that place*: a panel under the row ("her leave this year and remind her"), a row ⋯ action, a badge in
+each cell of a column ("red when overdue": one rule written by the copilot, evaluated for every row, not an
+LLM per cell), mini-tiles above the list, a one-off action over ticked rows, or a menu item. The server fixes
+the place and binds the row under the user's ACL (`$row`, `$rows`); the copilot only fills in what is built.
+Design and research: `docs/ANCHORS.md`; work plan: `docs/ANCHORS-PLAN.md`.
+
 ## Test
 
 ```bash

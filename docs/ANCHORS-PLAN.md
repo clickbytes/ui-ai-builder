@@ -63,3 +63,19 @@ Waves: **1** = N0 · **2** = N1, N2, N3, N4 (parallel) · **3** = N5, N6, then N
 2. Jan opens *Szanse* and clicks ✨ in the menu of the *Termin zamknięcia* column. He types "na czerwono po terminie, na żółto w tym tygodniu". Every row lights up, and he clicks **Dodaj**.
 3. Piotr does the same on *Nieobecności* with the masked *Typ* column. He gets a refusal with an explanation.
 4. Switch to EN: the same anchors and texts appear in English.
+
+## Status (2026-12-16)
+
+All nodes N0–N10 done: lead + four Haiku agents (W1 binding and copilot, W2 badges and selection/menu/showWhen,
+W3 CRM places and the independent live review, W4 frontend). Commits `e37ac58` … this one.
+
+N9 review: no critical findings (no data leak, no action outside its scope across the attack list).
+Fixed in N10: row-panel actions could not run (H1); the slot limit could be bypassed by saving drafts (M1);
+opencode badges ignored closed deal stages (M3, prompt); the masked-column refusal had no reason (M4, now 422
+with an explanation); a dead opencode cost the timeout once per fallback model (M5, one deadline per answer);
+a missing anchor gave 500 (L1); row-bound tiles on board routes gave 403 (L2, now 404); starter anchors were
+skipped after a draft (L3); English role labels in refusals (L6).
+
+Open: the copilot never proposes `showWhen` (M2; the server side works); row-action row ids are sensor ids and
+unknown ones are skipped with a note rather than 404 (L4); outbox ids are sequential (L5); drafts have no
+expiry (L8); the frontend has not been clicked through in a browser.

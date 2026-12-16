@@ -180,6 +180,9 @@ public static class AnchorPlan
                   valueJson "\"$today\"" for the date token, 0 for a number, "\"lead\"" for an enum value.
                 - Date tokens: "$today", "$monthStart", "$monthEnd", "$weekEnd" (today plus 7 days), or "YYYY-MM-DD".
                 - Example for a date column: bad "overdue" when the column lte "$today"; warn "this week" when the column lte "$weekEnd".
+                - Deadlines matter only for open items: if the view has a stage or status column with closed values
+                  (e.g. won, lost, rejected, approved), add a condition to every date case that keeps only the open values
+                  (e.g. stage in ["lead","proposal","negotiation"]).
                 - The other fields (title, icon, entity, columns, filters, face...) are replaced by the screen's view: fill them
                   minimally with the screen's entity.
                 """,

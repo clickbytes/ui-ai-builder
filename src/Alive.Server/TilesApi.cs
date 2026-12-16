@@ -38,7 +38,14 @@ internal static class TilesApi
             return store.ForOwner(ctx);
         }
 
-        SavedTile Owned(int id, UserContext ctx) => store.Find(id, ctx) ?? throw new NotFoundException($"tile {id}");
+        // Tiles bound to rows ($row/$rows) only run on their screen's row routes; here they look missing.
+        SavedTile Owned(int id, UserContext ctx)
+        {
+            var t = store.Find(id, ctx) ?? throw new NotFoundException($"tile {id}");
+            if (t.Spec.Anchor?.Target is Core.Anchors.AnchorTargets.RowDetail or Core.Anchors.AnchorTargets.RowAction or Core.Anchors.AnchorTargets.Selection)
+                throw new NotFoundException($"tile {id}");
+            return t;
+        }
 
         object Detail(SavedTile t, UserContext ctx, RunRequest? body) => TileDetail(crm, t, ctx, body);
 
@@ -116,6 +123,12 @@ internal static class TilesApi
             var ctx = user(http);
             var title = body?.Title?.Trim();
             if (title is { Length: > 80 }) throw new BusinessRuleException(Pick(ctx, "nazwa: najwyżej 80 znaków", "name: at most 80 characters"));
+            // An anchored draft takes a place only if the place still has room (drafts do not count until saved).
+            if (store.Find(id, ctx) is { State: TileState.Draft, Spec.Anchor: { } place } && !IsBoard(store.Find(id, ctx)!.Spec)
+                && store.ForOwner(ctx).Count(o => o.Id != id && o.State == TileState.Saved && o.Spec.Anchor is { } p
+                    && p.Target == place.Target && p.Screen == place.Screen && p.Field == place.Field) >= AnchorsApi.PerSlot)
+                throw new BusinessRuleException(Pick(ctx,
+                    $"w tym miejscu jest już {AnchorsApi.PerSlot} elementów; usuń któryś", $"this place already holds {AnchorsApi.PerSlot} items; remove one"));
             var t = store.Update(id, ctx, t => t with
             {
                 State = TileState.Saved,
