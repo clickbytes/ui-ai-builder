@@ -13,6 +13,7 @@ import { faceNode, icon, tileCard } from './tiles-faces.js';
 import { showUndoToast } from './tiles-actions.js';
 import { tableView } from './table.js';
 import { openTileDialog } from './tiles-dialog.js';
+import { formRowItems, formPopItems, formRowCells, formBannerBar } from './forms-anchors.js'; // N7 forms (plain calls: the hooks below are taken)
 import {
   registerAnchorRenderers, reloadAnchors, reloadMenu, repaintScreen, shownScreen, isBuildMode,
 } from './anchors-wand.js';
@@ -160,6 +161,8 @@ function paintScreen(screenId, resp, root) {
 
   // Above the table: the banner strip, the column draft bars, and the selection drafts without a bar.
   const zone = h('div', { class: 'anchor-zone' });
+  const bannerForms = formBannerBar(resp);
+  if (bannerForms) zone.append(bannerForms);
   if ((resp.banner || []).length || drafts.some((d) => d.target === BANNER)) {
     zone.append(bannerStrip(screenId, resp, drafts));
   }
@@ -185,6 +188,7 @@ function paintScreen(screenId, resp, root) {
   }
 
   if (table) {
+    formRowCells(table, resp);
     for (const field of fields) {
       if (drafts.some((d) => d.target === COLUMN && d.field === field)) headCell(table, field)?.classList.add('anchor-col-draft');
     }
@@ -254,7 +258,8 @@ function pillRemoveItem(item, screenId) {
 function rowControls(cell, screenId, rowId, resp, drafts, announce) {
   if (detailsOn(resp, rowId).length) cell.append(expandBtn(screenId, rowId));
   const actions = actionsOn(resp, rowId);
-  if (actions.length) cell.append(menuBtn(screenId, rowId, actions));
+  const forms = formRowItems(resp, rowId);
+  if (actions.length || forms.length) cell.append(menuBtn(screenId, rowId, actions, forms));
   for (const d of drafts) {
     if (d.target !== ROW_ACTION || String(d.rowId) !== rowId) continue;
     const chip = draftChip(d);
@@ -282,16 +287,19 @@ function expandBtn(screenId, rowId) {
   }, chevron());
 }
 
-function menuBtn(screenId, rowId, actions) {
+function menuBtn(screenId, rowId, actions, forms = []) {
   return h('button', {
     type: 'button', class: 'anchor-row-btn anchor-menu-btn', 'aria-label': t('row.menu'), title: t('row.menu'),
     'aria-haspopup': 'true',
     onclick: (ev) => {
       ev.stopPropagation();
-      togglePop(ev.currentTarget, (el) => actions.map((a) => h('button', {
-        type: 'button', class: 'pop-item',
-        onclick: (e2) => { e2.stopPropagation(); runRowAction(el, screenId, rowId, a); },
-      }, a.label || a.title || '')));
+      togglePop(ev.currentTarget, (el) => [
+        ...actions.map((a) => h('button', {
+          type: 'button', class: 'pop-item',
+          onclick: (e2) => { e2.stopPropagation(); runRowAction(el, screenId, rowId, a); },
+        }, a.label || a.title || '')),
+        ...formPopItems(screenId, rowId, forms, closePop),
+      ]);
     },
   }, '⋯');
 }

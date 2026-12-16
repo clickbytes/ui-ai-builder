@@ -1,0 +1,94 @@
+/* Forms (N7): the form dialog (tile-dialog shell from tiles.css), fields, sub-lists, diff, conflict, form entry points.
+   Loaded after anchors.css. Colours come from the tokens of styles.css. */
+
+/* dialog body and sections */
+.form-dialog { width: min(900px, 94vw); }
+.form-dialog .fm-body { min-height: 0; font-size: 14.5px; }
+.fm-sections { display: grid; gap: 18px; }
+.fm-section h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.fm-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px 16px; }
+.fm-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 720px) { .fm-grid.cols-2 { grid-template-columns: minmax(0, 1fr); } }
+
+/* field shell */
+.fm-field { display: grid; gap: 3px; min-width: 0; }
+.fm-field[hidden] { display: none; }
+.fm-label { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.fm-req { color: var(--danger); font-size: 14px; line-height: 1; }
+.fm-fx { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--accent-bg); color: var(--accent); font-size: 11px; font-weight: 700; }
+.fm-input { min-width: 0; }
+.fm-input input:not([type=checkbox]), .fm-input select { width: 100%; min-width: 0; }
+.fm-input input[type=checkbox] { width: 18px; height: 18px; }
+.fm-input input:disabled, .fm-input select:disabled { background: var(--bg); color: var(--text); opacity: .85; }
+.fm-input input:focus, .fm-input select:focus { outline: 3px solid var(--accent-bg); border-color: var(--accent); }
+.fm-msg { font-size: 12.5px; line-height: 1.35; }
+.fm-msg[hidden] { display: none; }
+.fm-err { color: var(--danger); }
+.fm-warn { color: var(--warn); background: var(--warn-bg); border-radius: 6px; padding: 4px 8px; }
+.fm-warn .chip { margin: 4px 6px 0 0; }
+
+/* AI suggestions: accent dashed strip until accepted or rejected */
+.fm-ai { background: #fbfdff; border: 1px dashed var(--accent); border-radius: 8px; padding: 3px 8px; }
+.fm-ai[hidden] { display: none; }
+.fm-ai-row { display: flex; align-items: center; gap: 6px; }
+.fm-ai-tag { flex: 1; font-size: 12px; font-weight: 600; color: var(--accent); }
+.fm-ai-row button { padding: 1px 8px; }
+
+/* paste and fill */
+.fm-paste { margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.fm-paste summary { font-weight: 600; color: var(--accent); }
+.fm-paste textarea { width: 100%; margin-top: 6px; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; resize: vertical; }
+.fm-paste textarea:focus { outline: 3px solid var(--accent-bg); border-color: var(--accent); }
+.fm-fill-msg { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.fm-fill-msg[hidden] { display: none; }
+.fm-fill-msg[data-tone="error"] { color: var(--danger); }
+.fm-fill-msg[data-tone="ok"] { color: var(--accent); }
+
+/* form-level checks and command output */
+.fm-checks .fm-check { margin: 8px 0 0; }
+.fm-checks:empty { display: none; }
+.fm-cmds { margin: 12px 0 0; }
+.fm-cmd-out:empty { display: none; }
+.fm-cmd-out { margin-top: 8px; font-size: 13.5px; }
+.fm-links { gap: 6px; margin: 6px 0 0; }
+.fm-status { font-size: 13px; }
+.form-dialog .notice { margin: 0 0 10px; }
+.fm-notices:empty { display: none; }
+
+/* sub-lists (kind many): a compact table with editable cells */
+.fm-sub { display: grid; gap: 8px; }
+.fm-sub-bar { display: flex; align-items: center; gap: 10px; }
+.fm-sub-bar .muted { margin-right: auto; }
+.fm-sub-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.fm-sub-wrap table { font-size: 13.5px; }
+.fm-sub-wrap th, .fm-sub-wrap td { padding: 4px 6px; vertical-align: top; }
+.fm-sub-wrap td .fm-field { gap: 0; }
+.fm-sub-wrap td .fm-input input, .fm-sub-wrap td .fm-input select { padding: 4px 6px; font-size: 13.5px; }
+.fm-sub-wrap td .fm-msg { font-size: 11.5px; }
+.fm-sub-actions { width: 1%; white-space: nowrap; text-align: right; }
+.fm-sub-empty { padding: 10px 12px; }
+
+/* confirm step: the diff */
+.fm-confirm h3, .fm-conflict h3 { margin: 0 0 10px; font-size: 16px; }
+.fm-diff-row { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: var(--panel); }
+.fm-diff-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fm-diff-list { margin: 6px 0 0; padding-left: 18px; }
+.fm-diff-list li { margin: 3px 0; }
+.fm-diff-field { color: var(--muted); }
+.fm-old { color: var(--muted); text-decoration: line-through; }
+.fm-new { color: var(--ok); font-weight: 600; }
+.badge.fm-kind-create { background: #e7f6ec; color: var(--ok); margin-left: 0; }
+.badge.fm-kind-delete { background: var(--danger-bg); color: var(--danger); margin-left: 0; }
+.badge.fm-kind-update { margin-left: 0; }
+
+/* conflict screen: mine vs theirs per field */
+.fm-conflict table td, .fm-conflict table th { vertical-align: middle; }
+.fm-choice { display: inline-flex; align-items: center; gap: 4px; margin-right: 14px; font-size: 13.5px; cursor: pointer; }
+
+/* entry points: row ⋯ items, banner create buttons, menu forms */
+.fm-pop-icon { display: inline-flex; align-items: center; vertical-align: middle; margin-right: 6px; color: var(--accent); }
+.fm-pop-icon svg { width: 16px; height: 16px; }
+.fm-banner-forms { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 4px; }
+.fm-form-btn { display: inline-flex; align-items: center; gap: 2px; }
+.fm-form-btn .fm-pop-icon { margin-right: 4px; }
+button.fm-pop-item { display: flex; align-items: center; }
