@@ -6,5 +6,6 @@
     <EmbeddedResource Include="acl.json" LogicalName="Alive.Crm.acl.json" />
     <EmbeddedResource Include="starter-tiles.json" LogicalName="Alive.Crm.starter-tiles.json" />
     <EmbeddedResource Include="starter-anchors.json" LogicalName="Alive.Crm.starter-anchors.json" />
+    <EmbeddedResource Include="starter-forms.json" LogicalName="Alive.Crm.starter-forms.json" />
   </ItemGroup>
 </Project>

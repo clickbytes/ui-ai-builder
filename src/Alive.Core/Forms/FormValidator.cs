@@ -354,7 +354,8 @@ public sealed class FormValidator(DataSchema schema, AccessPolicy acl, ICommandC
                     var key = $"{r.Part}.{r.Field}";
                     if (_hidden.Contains(key))
                         Bad(path, $"odwołanie do '{key}': pole jest niewidoczne dla roli {RoleLabel()}", $"reference to '{key}': the field is not visible to the role {RoleLabel()}");
-                    else if (!_inForm.Contains(key))
+                    // The row's own id is always readable (e.g. checkDuplicates excludes the contact being edited).
+                    else if (!_inForm.Contains(key) && !(r.Field == "id" && scope.Parts.ContainsKey(r.Part)))
                         Bad(path, $"odwołanie do '{key}': tego pola nie ma w formularzu", $"reference to '{key}': the field is not in the form");
                     break;
                 case OpExpr o:

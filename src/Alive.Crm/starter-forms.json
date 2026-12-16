@@ -1,0 +1,437 @@
+[
+  {
+    "title": "Kontakt z adresem",
+    "titleEn": "Contact with address",
+    "icon": "edit",
+    "mode": "edit",
+    "root": {
+      "entity": "customers"
+    },
+    "parts": [
+      {
+        "name": "contact",
+        "via": "contacts",
+        "kind": "one",
+        "pick": {
+          "field": "isPrimary",
+          "value": true
+        }
+      },
+      {
+        "name": "address",
+        "via": "addresses",
+        "kind": "one",
+        "pick": {
+          "field": "kind",
+          "value": "correspondence"
+        }
+      },
+      {
+        "name": "billing",
+        "via": "addresses",
+        "kind": "one",
+        "pick": {
+          "field": "kind",
+          "value": "billing"
+        },
+        "create": true
+      }
+    ],
+    "sections": [
+      {
+        "id": "root",
+        "title": "Klient",
+        "titleEn": "Customer",
+        "part": "root",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "name"
+          },
+          {
+            "field": "kind"
+          },
+          {
+            "field": "taxId",
+            "visibleWhen": {
+              "op": "eq",
+              "args": [
+                {
+                  "ref": "root.kind"
+                },
+                {
+                  "lit": "company"
+                }
+              ]
+            },
+            "requiredWhen": {
+              "op": "eq",
+              "args": [
+                {
+                  "ref": "root.kind"
+                },
+                {
+                  "lit": "company"
+                }
+              ]
+            },
+            "validate": [
+              {
+                "rule": "taxIdPL",
+                "message": "Nieprawidłowy NIP",
+                "messageEn": "Invalid tax ID (NIP)"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "contact",
+        "title": "Kontakt",
+        "titleEn": "Contact",
+        "part": "contact",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "fullName"
+          },
+          {
+            "field": "email",
+            "validate": [
+              {
+                "rule": "email"
+              }
+            ]
+          },
+          {
+            "field": "phone"
+          },
+          {
+            "field": "mobilePhone"
+          }
+        ]
+      },
+      {
+        "id": "address",
+        "title": "Adres korespondencyjny",
+        "titleEn": "Correspondence address",
+        "part": "address",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "street"
+          },
+          {
+            "field": "postalCode",
+            "validate": [
+              {
+                "rule": "postalCodePL"
+              }
+            ]
+          },
+          {
+            "field": "city"
+          }
+        ]
+      },
+      {
+        "id": "billing",
+        "title": "Adres do faktur",
+        "titleEn": "Billing address",
+        "part": "billing",
+        "columns": 2,
+        "visibleWhen": {
+          "op": "eq",
+          "args": [
+            {
+              "ref": "root.kind"
+            },
+            {
+              "lit": "company"
+            }
+          ]
+        },
+        "fields": [
+          {
+            "field": "street"
+          },
+          {
+            "field": "postalCode",
+            "validate": [
+              {
+                "rule": "postalCodePL"
+              }
+            ]
+          },
+          {
+            "field": "city"
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "name": "lookupPostalCode",
+        "on": "change",
+        "field": "address.postalCode",
+        "args": {
+          "code": {
+            "ref": "address.postalCode"
+          }
+        },
+        "into": {
+          "address.city": "city"
+        }
+      },
+      {
+        "name": "lookupPostalCode",
+        "on": "change",
+        "field": "billing.postalCode",
+        "args": {
+          "code": {
+            "ref": "billing.postalCode"
+          }
+        },
+        "into": {
+          "billing.city": "city"
+        }
+      },
+      {
+        "name": "checkDuplicates",
+        "on": "change",
+        "field": "contact.email",
+        "args": {
+          "email": {
+            "ref": "contact.email"
+          },
+          "phone": {
+            "ref": "contact.phone"
+          },
+          "excludeId": {
+            "ref": "contact.id"
+          }
+        },
+        "into": {}
+      },
+      {
+        "name": "normalizePhone",
+        "on": "button",
+        "field": "contact.phone",
+        "label": "Popraw format telefonu",
+        "labelEn": "Fix the phone format",
+        "args": {
+          "phone": {
+            "ref": "contact.phone"
+          }
+        },
+        "into": {
+          "contact.phone": "phone"
+        }
+      }
+    ],
+    "anchor": {
+      "target": "screen.row.action",
+      "screen": "customers"
+    }
+  },
+  {
+    "title": "Szybkie dodanie klienta",
+    "titleEn": "Quick add customer",
+    "icon": "people",
+    "mode": "create",
+    "root": {
+      "entity": "customers"
+    },
+    "parts": [
+      {
+        "name": "contact",
+        "via": "contacts",
+        "kind": "one",
+        "create": true
+      },
+      {
+        "name": "address",
+        "via": "addresses",
+        "kind": "one",
+        "pick": {
+          "field": "kind",
+          "value": "correspondence"
+        },
+        "create": true
+      }
+    ],
+    "sections": [
+      {
+        "id": "root",
+        "title": "Klient",
+        "titleEn": "Customer",
+        "part": "root",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "name",
+            "requiredWhen": {
+              "lit": true
+            }
+          },
+          {
+            "field": "kind",
+            "default": {
+              "lit": "company"
+            }
+          },
+          {
+            "field": "taxId",
+            "visibleWhen": {
+              "op": "eq",
+              "args": [
+                {
+                  "ref": "root.kind"
+                },
+                {
+                  "lit": "company"
+                }
+              ]
+            },
+            "requiredWhen": {
+              "op": "eq",
+              "args": [
+                {
+                  "ref": "root.kind"
+                },
+                {
+                  "lit": "company"
+                }
+              ]
+            },
+            "validate": [
+              {
+                "rule": "taxIdPL",
+                "message": "Nieprawidłowy NIP",
+                "messageEn": "Invalid tax ID (NIP)"
+              }
+            ]
+          },
+          {
+            "field": "industry",
+            "requiredWhen": {
+              "lit": true
+            }
+          },
+          {
+            "field": "city",
+            "compute": {
+              "ref": "address.city"
+            }
+          }
+        ]
+      },
+      {
+        "id": "contact",
+        "title": "Osoba kontaktowa",
+        "titleEn": "Contact person",
+        "part": "contact",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "fullName",
+            "requiredWhen": {
+              "lit": true
+            }
+          },
+          {
+            "field": "email",
+            "validate": [
+              {
+                "rule": "email"
+              }
+            ]
+          },
+          {
+            "field": "phone",
+            "validate": [
+              {
+                "rule": "phone"
+              }
+            ]
+          },
+          {
+            "field": "isPrimary",
+            "default": {
+              "lit": true
+            },
+            "readOnly": true
+          }
+        ]
+      },
+      {
+        "id": "address",
+        "title": "Adres",
+        "titleEn": "Address",
+        "part": "address",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "street"
+          },
+          {
+            "field": "postalCode",
+            "requiredWhen": {
+              "lit": true
+            },
+            "validate": [
+              {
+                "rule": "postalCodePL"
+              }
+            ]
+          },
+          {
+            "field": "city",
+            "requiredWhen": {
+              "lit": true
+            }
+          },
+          {
+            "field": "country",
+            "default": {
+              "lit": "Polska"
+            }
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "name": "lookupPostalCode",
+        "on": "change",
+        "field": "address.postalCode",
+        "args": {
+          "code": {
+            "ref": "address.postalCode"
+          }
+        },
+        "into": {
+          "address.city": "city"
+        }
+      },
+      {
+        "name": "checkDuplicates",
+        "on": "change",
+        "field": "contact.email",
+        "args": {
+          "email": {
+            "ref": "contact.email"
+          },
+          "phone": {
+            "ref": "contact.phone"
+          }
+        },
+        "into": {}
+      }
+    ],
+    "anchor": {
+      "target": "screen.banner",
+      "screen": "customers"
+    }
+  }
+]

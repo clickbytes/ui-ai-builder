@@ -93,6 +93,15 @@ public sealed class SecureDataSource(IDataSource inner, DataSchema schema, Acces
     public Forms.WriteResult Write(Forms.WriteSet set, UserContext ctx, bool dryRun = false) =>
         new UnitOfWork(this, inner, schema, acl).Execute(set, ctx, dryRun);
 
+    /// <summary>The row's version (optimistic concurrency) when the user may read it and the entity is versioned.</summary>
+    public int? VersionOf(string entityName, int id, UserContext ctx)
+    {
+        var entity = schema.Get(entityName);
+        if (entity.VersionProperty is not { } vp || inner.Find(entity.ClrType, id) is not { } row || !Allows(entityName, Operation.Read, row, ctx))
+            return null;
+        return (int?)entity.ClrType.GetProperty(vp)!.GetValue(row);
+    }
+
     internal Expression? RowPredicate(EntityMeta entity, ParameterExpression row, RowScope scope, UserContext ctx) =>
         scope switch
         {

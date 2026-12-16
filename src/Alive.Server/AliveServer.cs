@@ -5,6 +5,7 @@ using Alive.Core.Data;
 using Alive.Core.Planning;
 using Alive.Core.Query;
 using Alive.Core.Specs;
+using Alive.Core.Forms;
 using Alive.Core.Tiles;
 using Alive.Core.Views;
 using Alive.Crm.App;
@@ -93,7 +94,11 @@ public static class AliveServer
             ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(views))!, "tiles.json")
             : null);
         TilesApi.Map(app.MapGroup("/api"), crm, planner as ITilePlanner ?? new RuleBasedPlanner(), tileStore, User);
-        AnchorsApi.Map(app.MapGroup("/api"), crm, planner as IAnchorPlanner ?? (object)new RuleBasedPlanner() as IAnchorPlanner, tileStore, User);
+        var formStore = new FormStore(options.ViewsFile is { } formsAt
+            ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(formsAt))!, "forms.json") : null);
+        var seedForms = FormsApi.Map(app.MapGroup("/api"), crm, formStore, User);
+        AnchorsApi.Map(app.MapGroup("/api"), crm, planner as IAnchorPlanner ?? (object)new RuleBasedPlanner() as IAnchorPlanner, tileStore, User,
+            formStore, seedForms);
         return app;
     }
 

@@ -47,6 +47,8 @@ public sealed class CrmApp
         AnchorTargets = new CrmAnchorTargets(CrmModel.Schema, Acl, ScreensFor);
         if (AnchorTargets.Check() is { Count: > 0 } drift)
             throw new InvalidOperationException("anchor targets inconsistent: " + string.Join("; ", drift));
+        FormValidator = new FormValidator(CrmModel.Schema, Acl, FormCommands, AnchorTargets);
+        Forms = new FormEngine(Data, Engine, FormValidator, FormCommands, clock);
         Binder = new AnchorBinder(Data);
         Badges = new BadgeEvaluator();
         TileValidator = new TileValidator(Validator, Actions, CrmModel.Schema, Acl, AnchorTargets);
@@ -89,6 +91,8 @@ public sealed class CrmApp
 
     /// <summary>Commands a form may call (N5). Named <c>FormCommands</c>: <see cref="Commands"/> is the app's own operations.</summary>
     public CommandCatalog FormCommands { get; }
+    public FormValidator FormValidator { get; }
+    public FormEngine Forms { get; }
 
     /// <summary>The actions this role may compose into tiles, as the copilot sees them.</summary>
     public IReadOnlyList<Core.Planning.ActionInfo> ActionsFor(UserContext ctx) =>

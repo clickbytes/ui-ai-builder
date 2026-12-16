@@ -22,7 +22,8 @@ internal static class AnchorsApi
 {
     public const int PerSlot = 3;
 
-    public static void Map(RouteGroupBuilder api, CrmApp crm, IAnchorPlanner? planner, TileStore store, Func<HttpContext, UserContext> user)
+    public static void Map(RouteGroupBuilder api, CrmApp crm, IAnchorPlanner? planner, TileStore store, Func<HttpContext, UserContext> user,
+        Core.Forms.FormStore forms, Action<UserContext> seedForms)
     {
         var seeded = new HashSet<int>();
         var seedLock = new object();
@@ -100,11 +101,25 @@ internal static class AnchorsApi
             return new BadgeColumn(t.Id, TilesApi.Title(t.Spec, ctx), badges);
         }
 
+        IEnumerable<Core.Forms.SavedForm> FormsAt(string screen, UserContext ctx, string target) =>
+            forms.ForOwner(ctx).Where(f => f.State == TileState.Saved && f.Spec.Anchor is { } a && a.Screen == screen && a.Target == target
+                && crm.FormValidator.Validate(f.Spec, ctx).Ok);
+
+        // The screen rows whose root row the user may update (an edit form on another rep's customer would only fail on save).
+        List<int> UpdatableRows(Screen screen, IReadOnlyList<Dictionary<string, object?>> rows, UserContext ctx)
+        {
+            var entity = crm.Data.Schema.Get(screen.Spec.Entity);
+            return rows.Select(r => Convert.ToInt32(r[ViewEngine.KeyColumn]))
+                .Where(rid => crm.Context.Find(entity.ClrType, rid) is { } row && crm.Data.Allows(entity.Name, Operation.Update, row, ctx))
+                .ToList();
+        }
+
         api.MapGet("/screens/{id}/anchors", (string id, HttpContext http) =>
         {
             var ctx = user(http);
             var screen = ScreenOf(id, ctx);
             Seed(ctx);
+            seedForms(ctx);
             var slots = crm.AnchorTargets.For(id, ctx).SelectMany(s => s.Target == AnchorTargets.Column
                 ? s.Fields.Select(f => (object)new { s.Target, field = f, suggestions = crm.AnchorTargets.Suggestions(s, f, ctx) })
                 : [new { s.Target, field = (string?)null, suggestions = crm.AnchorTargets.Suggestions(s, null, ctx) }]);
@@ -126,6 +141,12 @@ internal static class AnchorsApi
                     tileId = t.Id, title = TilesApi.Title(t.Spec, ctx), label = ActionLabel(t, ctx), showWhen = t.Spec.Anchor!.ShowWhen,
                     rows = ShowWhen.RowsFor(t.Spec.Anchor!.ShowWhen, rows, ctx, crm.Today),
                 }),
+                // Forms (docs/FORMS.md): edit forms on the row ⋯ menu of the rows the user may update, create forms above the list.
+                rowForms = FormsAt(id, ctx, AnchorTargets.RowAction).Select(f => new
+                {
+                    formId = f.Id, title = f.Spec.TitleFor(ctx), f.Spec.Icon, rows = UpdatableRows(screen, rows.Rows, ctx),
+                }),
+                bannerForms = FormsAt(id, ctx, AnchorTargets.Banner).Select(f => new { formId = f.Id, title = f.Spec.TitleFor(ctx), f.Spec.Icon }),
                 // Saved selection actions can be reused on ticked rows (POST .../selection/preview and /execute).
                 selectionActions = At(id, ctx, AnchorTargets.Selection).Select(t => new
                 {
@@ -219,8 +240,11 @@ internal static class AnchorsApi
         {
             var ctx = user(http);
             Seed(ctx);
+            seedForms(ctx);
             return new
             {
+                forms = forms.ForOwner(ctx).Where(f => f.State == TileState.Saved && f.Spec.Anchor?.Target == AnchorTargets.Menu)
+                    .Select(f => new { formId = f.Id, title = f.Spec.TitleFor(ctx), f.Spec.Icon, section = f.Spec.Anchor!.Field ?? "" }),
                 slots = crm.AnchorTargets.For(CrmAnchorTargets.MenuScreen, ctx)
                     .Select(s => new { s.Target, suggestions = crm.AnchorTargets.Suggestions(s, null, ctx) }),
                 items = store.ForOwner(ctx)
