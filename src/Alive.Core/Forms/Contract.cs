@@ -196,11 +196,12 @@ public static class FormRules
 // { "root": { "name": "…", "_id": 3, "_version": 2 },
 //   "contact": { "email": "…", "_id": 7, "_version": 1 },          // kind one
 //   "addresses": [ { "city": "…", "_id": 4, "_version": 1 }, { "city": "…" }, { "_id": 5, "_delete": true } ] }  // kind many
+// A row may carry "_original": { field: value, ... } = the values as loaded (enables the field-level merge).
 // A row without _id is created; _delete removes it (sub-lists only).
 
 public static class FormValueKeys
 {
-    public const string Id = "_id", Version = "_version", Delete = "_delete";
+    public const string Id = "_id", Version = "_version", Delete = "_delete", Original = "_original";
 }
 
 // ---------- Unit of work (SecureDataSource.Write) ----------
@@ -218,6 +219,13 @@ public sealed record RowChange
     public int? Version { get; init; }
     public IReadOnlyDictionary<string, JsonElement> Fields { get; init; } = new Dictionary<string, JsonElement>();
     public bool Delete { get; init; }
+
+    /// <summary>
+    /// The values the user loaded for the fields this change touches (field name to JSON value). With it, a stale
+    /// <see cref="Version"/> is merged field by field instead of refused: see UnitOfWork. Null = strict version check.
+    /// </summary>
+    public IReadOnlyDictionary<string, JsonElement>? Original { get; init; }
+
     public int? ParentKey { get; init; }
     public string? ParentForeignKey { get; init; }
 }

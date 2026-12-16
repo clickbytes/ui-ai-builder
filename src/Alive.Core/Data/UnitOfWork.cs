@@ -89,13 +89,13 @@ internal sealed class UnitOfWork(SecureDataSource owner, IDataSource inner, Data
 
             if (kind == DiffKinds.Update)
             {
+                CheckVersion(p, ctx);   // may drop fields someone else already changed to the same value (merge)
                 foreach (var (field, prop, value) in p.Sets)
                 {
                     var old = prop.GetValue(row);
                     if (!Equals(old, value))
                         p.Fields.Add(new DiffField(field.Name, schema.Text.L(field.Label, ctx), Display(field, old, ctx), Display(field, value, ctx)));
                 }
-                CheckVersion(p, ctx);
             }
             else if (kind == DiffKinds.Create)
             {
@@ -142,6 +142,31 @@ internal sealed class UnitOfWork(SecureDataSource owner, IDataSource inner, Data
         if (p.Entity.VersionProperty is not { } vp) return;
         var current = (int)p.Entity.ClrType.GetProperty(vp)!.GetValue(p.Row)!;
         if (p.Change.Version == current) return;
+
+        // Field-level merge: the user loaded the values in Original. A stale version is harmless when nobody changed
+        // the fields this change touches (current == Original), or already changed them to the same new value.
+        if (p.Change.Original is { } original && p.Kind == DiffKinds.Update)
+        {
+            var clashes = new List<ConflictField>();
+            var keep = new List<(FieldMeta, PropertyInfo, object?)>();
+            foreach (var set in p.Sets)
+            {
+                var cur = set.Property.GetValue(p.Row);
+                if (Equals(cur, set.Value)) continue;                       // already there: drop silently
+                if (original.TryGetValue(set.Field.Name, out var orig) && TryConvert(p.Entity, set.Field, set.Property, orig, ctx, out var origValue)
+                    && Equals(cur, origValue))
+                {
+                    keep.Add(set);
+                    continue;
+                }
+                clashes.Add(new ConflictField(set.Field.Name, schema.Text.L(set.Field.Label, ctx), Display(set.Field, set.Value, ctx), Display(set.Field, cur, ctx)));
+            }
+            if (clashes.Count > 0) throw new WriteConflictException(p.Entity.Name, p.Change.Id!.Value, clashes);
+            p.Sets.Clear();
+            p.Sets.AddRange(keep);
+            return;
+        }
+
         var fields = p.Sets.Select(s => new ConflictField(s.Field.Name, schema.Text.L(s.Field.Label, ctx),
             Display(s.Field, s.Value, ctx), Display(s.Field, s.Property.GetValue(p.Row), ctx))).ToList();
         throw new WriteConflictException(p.Entity.Name, p.Change.Id!.Value, fields);
@@ -149,6 +174,17 @@ internal sealed class UnitOfWork(SecureDataSource owner, IDataSource inner, Data
 
     private static FormValidationException Invalid(string path, string message) =>
         new([new FormError(path, message)]);
+
+    private static bool TryConvert(EntityMeta entity, FieldMeta field, PropertyInfo prop, JsonElement json, UserContext ctx, out object? value)
+    {
+        try { value = Convert(entity, field, prop, json, ctx); return true; }
+        catch (FormValidationException)
+        {
+            // an unrepresentable original (e.g. null for a required field) can still equal a null current value
+            value = null;
+            return json.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined;
+        }
+    }
 
     private static object? Convert(EntityMeta entity, FieldMeta field, PropertyInfo prop, JsonElement json, UserContext ctx)
     {

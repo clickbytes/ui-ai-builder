@@ -259,7 +259,7 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
     public (WriteResult Result, int? RootId) Submit(FormSpec spec, int? rowId, JsonObject submitted, UserContext ctx)
     {
         var set = Plan(spec, rowId, submitted, ctx);
-        var result = data.Write(set, ctx);
+        var result = data.Write(set, ctx, form: spec.Title);   // N9 (B): the form's title goes to the audit
         var rootId = rowId ?? (result.CreatedIds.TryGetValue(0, out var id) ? id : null);
         return (result, rootId);
     }
@@ -281,7 +281,8 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
         var changes = new List<RowChange>();
 
         // Fields of a part that the user may write: visible, not read-only (computed ones are written with the server value).
-        Dictionary<string, JsonElement> Fields(string part, JsonObject row, JsonObject? old, string? manyPart, int index, bool isNew)
+        Dictionary<string, JsonElement> Fields(string part, JsonObject row, JsonObject? old, string? manyPart, int index, bool isNew,
+            Dictionary<string, JsonElement>? originals = null)
         {
             var result = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
             foreach (var s in form.Sections.Where(s => s.Part == part))
@@ -290,7 +291,10 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
                     var path = manyPart is null ? $"{part}.{f.Field}" : $"{part}[{index}].{f.Field}";
                     var st = states.GetValueOrDefault(path);
                     var value = row[f.Field];
-                    var before = old?[f.Field];
+                    // N9 (B): a row may carry "_original" (the values as loaded); changes are then judged against it and passed on
+                    // as RowChange.Original so the unit of work can merge a stale version field by field.
+                    var loaded = row[FormValueKeys.Original] as JsonObject;
+                    var before = loaded is not null && !isNew && loaded.ContainsKey(f.Field) ? loaded[f.Field] : old?[f.Field];
                     var changed = !JsonNode.DeepEquals(value, before);
                     if (st is null || !st.Visible) continue;
                     if (f.Compute is null && st.ReadOnly)
@@ -308,6 +312,7 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
                     if (!isNew && !changed) continue;
                     if (isNew && value is null) continue;
                     result[f.Field] = JsonSerializer.SerializeToElement(value);
+                    if (loaded is not null && !isNew && originals is not null) originals[f.Field] = JsonSerializer.SerializeToElement(before);
                 }
             return result;
         }
@@ -318,11 +323,15 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
         if (create)
             changes.Add(new RowChange { Entity = root.Name, Fields = Fields("root", rootRow, null, null, 0, true) });
         else
+        {
+            var originals = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            var rootFields = Fields("root", rootRow, rootOld, null, 0, false, originals);
             changes.Add(new RowChange
             {
                 Entity = root.Name, Id = rowId, Version = rootRow[FormValueKeys.Version]?.GetValue<int>(),
-                Fields = Fields("root", rootRow, rootOld, null, 0, false),
+                Fields = rootFields, Original = rootRow[FormValueKeys.Original] is JsonObject ? originals : null,
             });
+        }
 
         // Parts.
         foreach (var part in form.Parts)
@@ -366,8 +375,14 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
                         changes.Add(new RowChange { Entity = entity.Name, Id = id, Version = version, Delete = true });
                         continue;
                     }
-                    var fields = Fields(part.Name, row, old, manyPart, index, false);
-                    if (fields.Count > 0) changes.Add(new RowChange { Entity = entity.Name, Id = id, Version = version, Fields = fields });
+                    var originals = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                    var fields = Fields(part.Name, row, old, manyPart, index, false, originals);
+                    if (fields.Count > 0)
+                        changes.Add(new RowChange
+                        {
+                            Entity = entity.Name, Id = id, Version = version, Fields = fields,
+                            Original = row[FormValueKeys.Original] is JsonObject ? originals : null,
+                        });
                 }
                 else
                 {

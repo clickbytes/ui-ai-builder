@@ -90,8 +90,19 @@ public sealed class SecureDataSource(IDataSource inner, DataSchema schema, Acces
     /// scopes, with optimistic concurrency, all or nothing. <paramref name="dryRun"/> checks and computes the diff
     /// without changing anything. See <see cref="UnitOfWork"/>.
     /// </summary>
-    public Forms.WriteResult Write(Forms.WriteSet set, UserContext ctx, bool dryRun = false) =>
-        new UnitOfWork(this, inner, schema, acl).Execute(set, ctx, dryRun);
+public Forms.WriteResult Write(Forms.WriteSet set, UserContext ctx, bool dryRun = false, string? form = null)
+    {
+        var result = new UnitOfWork(this, inner, schema, acl).Execute(set, ctx, dryRun);
+        if (!dryRun && result.Diff.Rows.Count > 0) { try { Written?.Invoke(result, ctx, form); } catch { } }
+        return result;
+    }
+
+    /// <summary>
+    /// Called after every successful, non-dry <see cref="Write"/> that changed something (the audit trail hooks in
+    /// here). The diff holds only what the writing role may see. An exception from the sink is swallowed: the write
+    /// has already happened.
+    /// </summary>
+    public Action<Forms.WriteResult, UserContext, string?>? Written { get; set; }
 
     /// <summary>The row's version (optimistic concurrency) when the user may read it and the entity is versioned.</summary>
     public int? VersionOf(string entityName, int id, UserContext ctx)
