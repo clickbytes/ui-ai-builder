@@ -10,6 +10,9 @@ public sealed record UserContext(
     int DepartmentId,
     string Language = "pl")
 {
+    /// <summary>Rows bound by the server for an anchored request ($row / $rows); null outside anchors.</summary>
+    public Anchors.BoundRows? Rows { get; init; }
+
     /// <summary>True when user-facing text should be English; Polish otherwise.</summary>
     public bool English => Language == "en";
 }

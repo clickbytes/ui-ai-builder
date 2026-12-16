@@ -31,6 +31,12 @@ public sealed record TileSpec
     /// <summary>0 shows, 1 proposes (one click per row), 2 batch with one confirmation. 3 (automatic) is not supported yet.</summary>
     public int Autonomy { get; init; } = 1;
 
+    /// <summary>Where the tile lives; null = the user's board.</summary>
+    public Anchors.Anchor? Anchor { get; init; }
+
+    /// <summary>For face "badge" (column anchors): the badge rule evaluated per row of the list.</summary>
+    public Anchors.BadgeRule? Badge { get; init; }
+
     public static readonly JsonSerializerOptions Json = ViewSpec.Json;
 }
 
@@ -79,7 +85,7 @@ public sealed record TileAction
 public static class TileIcons
 {
     public static readonly string[] All = ["mail", "calendar", "chart", "alert", "clock", "people", "money", "check"];
-    public static readonly string[] Faces = ["counter", "sentence", "bars", "countdown", "list"];
+    public static readonly string[] Faces = ["counter", "sentence", "bars", "countdown", "list", "badge", "action"];
 }
 
 /// <summary>What the board shows for one tile, computed live.</summary>

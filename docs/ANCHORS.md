@@ -112,3 +112,21 @@ schema extends to screens); clutter (limit per slot: 3 badges per column, 3 bann
 "Ask where you work": the demo moves from the board to the list the buyer recognises. Click ✨ on Ewa's row,
 "her leave this year and remind her", the panel appears under her row, preview, send. Then ✨ on the close-date
 column, "red when overdue", every row lights up. Two clicks, no screen designer, no developer, same ACL.
+
+## HTTP contract (N0, binding for all nodes)
+
+C# types: `src/Alive.Core/Anchors/Contract.cs`; `TileSpec.Anchor`, `TileSpec.Badge`; faces `badge` and `action`;
+`UserContext.Rows` (bound rows). Headers as everywhere: `X-User`, `X-Lang`.
+
+| Call | Body | Answer |
+|---|---|---|
+| `GET /api/screens/{id}/anchors` | | `{ slots:[{target, field?, suggestions:[...]}], banner:[TileCard], columns:{ "<field>": [{tileId, title, badges:[{rowId, tone, text}]}] }, rowDetails:[{tileId, title, icon}], rowActions:[{tileId, title, label}] }` badges are for the rows of the screen's default run (args as for the screen run in the query string `?args=` is not used: badges use the screen defaults) |
+| `POST /api/screens/{id}/anchors/badges` | `{args?}` | `{ columns:{...} }` as above, for a re-run with date args |
+| `POST /api/screens/{id}/rows/{rowId}/anchors/{tileId}/run` | `{args?}` | tile detail as `GET /api/tiles/{id}` (sensor bound to the row; 404 when the row is not visible) |
+| `POST /api/screens/{id}/rows/{rowId}/anchors/{tileId}/actions/{index}/preview` / `execute` | `{rowIds?}` | as for tiles; for row actions rowIds defaults to the anchored row |
+| `POST /api/copilot/anchor` | `{intent, anchor:{target, screen, field?, rowId?, rowIds?}}` | draft: `{tile:{id,title,state:"draft",...}, spec, preview}`; `preview` by target: row detail = tile detail; column = `{badges:[...]}` over the screen rows; row action = `{effects:[...]}` for the row; banner = TileCard; 422 `{reasons}` |
+| `POST /api/tiles/{id}/save`, `DELETE /api/tiles/{id}` | | as for tiles (anchored tiles are tiles) |
+| `POST /api/screens/{id}/selection/actions/preview` / `execute` | `{intent? , tileId?, actionIndex?, rowIds}` | one-off action over ticked rows (N8) |
+
+TileCard = an element of `GET /api/tiles`. Anchored tiles do **not** appear on the board (`GET /api/tiles` lists
+only tiles with no anchor or target `board`). Limits: 3 items per slot (per column, per banner, per row slot).
