@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Anthropic;
 using Anthropic.Models.Beta.Messages;
 using Alive.Core.Access;
+using Alive.Core.Forms;
 using Alive.Core.Planning;
 
 namespace Alive.Copilot;
@@ -14,7 +15,7 @@ namespace Alive.Copilot;
 /// through the validator and the secure data layer.
 /// </summary>
 public sealed class ClaudePlanner(AnthropicClient client, string model = ClaudePlanner.DefaultModel)
-    : IViewPlanner, ITilePlanner, IAnchorPlanner
+    : IViewPlanner, ITilePlanner, IAnchorPlanner, IFormPlanner, IFormFieldFiller
 {
     public const string DefaultModel = "claude-opus-5-5";
 
@@ -31,6 +32,25 @@ public sealed class ClaudePlanner(AnthropicClient client, string model = ClaudeP
         IReadOnlyList<ActionInfo> actions, AnchorPlanContext place, CancellationToken ct = default) =>
         AskAsync(intent, AnchorPlan.System(catalog, actions, place, ctx.English), AnchorPlan.Schema(catalog, actions),
             plan => AnchorPlan.ToAnchoredTile(plan, place), ct);
+
+    public Task<JsonElement> PlanFormAsync(string intent, UserContext ctx, CatalogView catalog,
+        IReadOnlyList<CommandInfo> commands, FormPlanContext place, CancellationToken ct = default) =>
+        AskAsync(intent, FormPlan.System(catalog, commands, place, ctx.English), FormPlan.Schema(catalog, commands),
+            plan => FormPlan.ToFormSpec(plan, place), ct);
+
+    /// <summary>Paste-and-fill without field types: every field is offered as text.</summary>
+    public Task<IReadOnlyDictionary<string, string>> FillAsync(string text, FormSpec form, UserContext ctx, CancellationToken ct = default) =>
+        FillAsync(text, form.Sections.SelectMany(s => s.Fields.Select(f => new FillField($"{s.Part}.{f.Field}", f.Label ?? f.Field, "text", null))).ToList(), form, ctx, ct);
+
+    public async Task<IReadOnlyDictionary<string, string>> FillAsync(string text, IReadOnlyList<FillField> fields, FormSpec form,
+        UserContext ctx, CancellationToken ct = default)
+    {
+        if (fields.Count == 0) return new Dictionary<string, string>();
+        // The pasted text is the whole user message, fenced as data; the instructions are in the system prompt only.
+        var json = await AskAsync($"<pasted>\n{text}\n</pasted>", FormPlan.FillSystem(fields, ctx.English), FormPlan.FillSchema(fields),
+            FormPlan.ToSuggestions, ct);
+        return FormPlan.ReadSuggestions(json);
+    }
 
     private async Task<JsonElement> AskAsync(string intent, string system, JsonObject schema,
         Func<JsonObject, JsonElement> convert, CancellationToken ct)

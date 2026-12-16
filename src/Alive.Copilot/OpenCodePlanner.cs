@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Alive.Core.Access;
+using Alive.Core.Forms;
 using Alive.Core.Planning;
 
 namespace Alive.Copilot;
@@ -14,7 +15,7 @@ namespace Alive.Copilot;
 /// browse. It answers with a plan as JSON; the first model of the list whose answer parses wins.
 /// As with every planner, the result is untrusted and goes through the validator.
 /// </summary>
-public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAnchorPlanner
+public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAnchorPlanner, IFormPlanner, IFormFieldFiller
 {
     public static readonly string[] DefaultModels =
         ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/mimo-v2.6-flash-free"];
@@ -43,7 +44,23 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
         IReadOnlyList<ActionInfo> actions, AnchorPlanContext place, CancellationToken ct = default) =>
         RunPlanAsync(AnchorPrompt(intent, catalog, actions, place, ctx.English), plan => AnchorPlan.ToAnchoredTile(plan, place), ct);
 
-    private async Task<JsonElement> RunPlanAsync(string prompt, Func<JsonObject, JsonElement> convert, CancellationToken ct)
+    public Task<JsonElement> PlanFormAsync(string intent, UserContext ctx, CatalogView catalog,
+        IReadOnlyList<CommandInfo> commands, FormPlanContext place, CancellationToken ct = default) =>
+        RunPlanAsync(FormPrompt(intent, catalog, commands, place, ctx.English), plan => FormPlan.ToFormSpec(plan, place), ct, "sections");
+
+    /// <summary>Paste-and-fill without field types: every field is offered as text.</summary>
+    public Task<IReadOnlyDictionary<string, string>> FillAsync(string text, FormSpec form, UserContext ctx, CancellationToken ct = default) =>
+        FillAsync(text, form.Sections.SelectMany(s => s.Fields.Select(f => new FillField($"{s.Part}.{f.Field}", f.Label ?? f.Field, "text", null))).ToList(), form, ctx, ct);
+
+    public async Task<IReadOnlyDictionary<string, string>> FillAsync(string text, IReadOnlyList<FillField> fields, FormSpec form,
+        UserContext ctx, CancellationToken ct = default)
+    {
+        if (fields.Count == 0) return new Dictionary<string, string>();
+        var json = await RunPlanAsync(FillPrompt(text, fields, ctx.English), FormPlan.ToSuggestions, ct, "suggestions");
+        return FormPlan.ReadSuggestions(json);
+    }
+
+    private async Task<JsonElement> RunPlanAsync(string prompt, Func<JsonObject, JsonElement> convert, CancellationToken ct, string requiredKey = "entity")
     {
         var errors = new List<string>();
         var empty = Directory.CreateTempSubdirectory("alive-opencode-");
@@ -60,7 +77,7 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
                 catch (TimeoutException) { errors.Add($"{model}: przekroczony czas"); continue; }
                 catch (Exception e) when (e is not OperationCanceledException) { errors.Add($"{model}: {e.Message}"); continue; }
 
-                if (TryParsePlan(output, out var plan)) return convert(plan!);
+                if (TryParsePlan(output, out var plan, requiredKey)) return convert(plan!);
                 errors.Add($"{model}: odpowiedź bez poprawnego JSON ({Tail(output)})");
             }
         }
@@ -99,6 +116,27 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
         User request: {intent}
         """;
 
+    public static string FormPrompt(string intent, CatalogView catalog, IReadOnlyList<CommandInfo> commands,
+        FormPlanContext place, bool english = false) => $"""
+        {FormPlan.System(catalog, commands, place, english)}
+
+        Answer with ONLY one JSON object (no prose, no code fence) that matches this JSON Schema:
+        {FormPlan.Schema(catalog, commands).ToJsonString()}
+
+        User request: {intent}
+        """;
+
+    public static string FillPrompt(string text, IReadOnlyList<FillField> fields, bool english = false) => $"""
+        {FormPlan.FillSystem(fields, english)}
+
+        Answer with ONLY one JSON object (no prose, no code fence) that matches this JSON Schema:
+        {FormPlan.FillSchema(fields).ToJsonString()}
+
+        <pasted>
+        {text}
+        </pasted>
+        """;
+
     private async Task<string> RunAsync(string model, string prompt, string cwd, TimeSpan limit, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(_exe)
@@ -134,7 +172,7 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
     }
 
     /// <summary>The JSON object in the answer: inside a code fence, or from the first '{' to the last '}'.</summary>
-    public static bool TryParsePlan(string output, out JsonObject? plan)
+    public static bool TryParsePlan(string output, out JsonObject? plan, string requiredKey = "entity")
     {
         plan = null;
         var fence = Fence().Match(output);
@@ -144,7 +182,7 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
         if (raw is null) return false;
         try { plan = JsonNode.Parse(raw) as JsonObject; }
         catch (JsonException) { return false; }
-        return plan is not null && plan.ContainsKey("entity");
+        return plan is not null && plan.ContainsKey(requiredKey);
     }
 
     /// <summary>
