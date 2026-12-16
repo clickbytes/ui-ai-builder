@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Alive.Core.Access;
 using Alive.Core.Data;
@@ -16,7 +17,10 @@ namespace Alive.Server;
 /// </summary>
 internal static class FormsStepsApi
 {
-    public sealed record StepCheckRequest(int? RowId, JsonObject? Values);
+    public sealed record StepCheckRequest(int? RowId, JsonElement? Values)
+    {
+        public JsonObject? Object => Values is { ValueKind: JsonValueKind.Object } v ? JsonObject.Create(v) : null;
+    }
 
     public static void Map(RouteGroupBuilder api, CrmApp crm, FormStore store, Func<HttpContext, UserContext> user)
     {
@@ -28,7 +32,7 @@ internal static class FormsStepsApi
                 var saved = store.Find(id, ctx) ?? throw new NotFoundException($"form {id}");
                 var form = crm.Forms.Check(saved.Spec, ctx).Filtered;
                 if (step < 0 || step >= FormSteps.Count(form)) throw new NotFoundException($"step {step}");
-                var values = body.Values ?? throw new BadHttpRequestException("values are required");
+                var values = body.Object ?? throw new BadHttpRequestException("values must be an object");
                 var eval = crm.Forms.Evaluate(saved.Spec, body.RowId, values, ctx);
                 return Results.Ok(new
                 {

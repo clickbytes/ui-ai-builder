@@ -71,6 +71,20 @@ LLM per cell), mini-tiles above the list, a one-off action over ticked rows, or 
 the place and binds the row under the user's ACL (`$row`, `$rows`); the copilot only fills in what is built.
 Design and research: `docs/ANCHORS.md`; work plan: `docs/ANCHORS-PLAN.md`.
 
+## Forms: popups that change data across entities
+
+A form is a popup over an aggregate: a customer with its primary contact and its addresses, edited as one thing.
+It is data like views and tiles: parts (1:1 or 1:N), sections, rules in a small expression language
+(visible / required / read-only when, computed values, validations: NIP, postal code, e-mail, phone), commands from a
+developer-written catalog (postal code → city, duplicate check, phone format, notify the owner) and optional steps.
+The browser evaluates the rules instantly (`forms-expr.js`); the server evaluates the same rules again (C#, identical
+semantics) and writes everything through one unit of work: all or nothing, every field checked against the role's
+ACL, a diff before saving, optimistic concurrency with field-level merge, and an audit log masked per reader.
+The copilot builds a form from a sentence at a place (row ⋯, banner), and *paste and fill* turns an e-mail signature
+into suggested values that the user accepts before saving. Starter forms on *Klienci*: "Kontakt z adresem" (row ⋯),
+"Szybkie dodanie klienta" (above the list), "Zmiana adresu" (two-step wizard). Design: `docs/FORMS.md`; plan and
+status: `docs/FORMS-PLAN.md`.
+
 ## Test
 
 ```bash

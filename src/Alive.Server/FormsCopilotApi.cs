@@ -58,7 +58,13 @@ internal static class FormsCopilotApi
             Anchor? anchor = target switch
             {
                 AnchorTargets.Board => null,
-                AnchorTargets.Menu => new Anchor { Target = target, Screen = CrmAnchorTargets.MenuScreen, Field = a.Section },
+                // A menu section must be one the menu has (no free text: it also keys the per-place limit).
+                AnchorTargets.Menu => new Anchor
+                {
+                    Target = target, Screen = CrmAnchorTargets.MenuScreen,
+                    Field = a.Section is null ? null : BuiltInScreens.All.Select(s => s.Section).Contains(a.Section) ? a.Section
+                        : throw new BusinessRuleException(TilesApi.Pick(ctx, "nieznana sekcja menu", "unknown menu section")),
+                },
                 _ => new Anchor { Target = target, Screen = screen.Id },
             };
 

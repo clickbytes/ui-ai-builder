@@ -77,7 +77,12 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
                 catch (TimeoutException) { errors.Add($"{model}: przekroczony czas"); continue; }
                 catch (Exception e) when (e is not OperationCanceledException) { errors.Add($"{model}: {e.Message}"); continue; }
 
-                if (TryParsePlan(output, out var plan, requiredKey)) return convert(plan!);
+                if (TryParsePlan(output, out var plan, requiredKey))
+                {
+                    try { return convert(plan!); }
+                    catch (Exception e) when (e is InvalidOperationException or FormatException or JsonException or KeyNotFoundException)
+                    { errors.Add($"{model}: {e.Message}"); continue; }
+                }
                 errors.Add($"{model}: odpowiedź bez poprawnego JSON ({Tail(output)})");
             }
         }

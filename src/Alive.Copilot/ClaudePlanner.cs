@@ -91,7 +91,9 @@ public sealed class ClaudePlanner(AnthropicClient client, string model = ClaudeP
         JsonObject plan;
         try { plan = JsonNode.Parse(text)?.AsObject() ?? throw new PlannerException("pusty plan"); }
         catch (JsonException e) { throw new PlannerException("copilot zwrócił niepoprawny JSON", e); }
-        return convert(plan);
+        try { return convert(plan); }
+        catch (Exception e) when (e is InvalidOperationException or FormatException or JsonException or KeyNotFoundException)
+        { throw new PlannerException("the model's answer does not fit the schema: " + e.Message); }
     }
 
     /// <summary>

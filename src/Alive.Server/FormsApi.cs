@@ -18,7 +18,12 @@ namespace Alive.Server;
 /// </summary>
 internal static class FormsApi
 {
-    public sealed record FormRequest(int? RowId, JsonObject? Values, int? Index);
+    // Values arrive as a JsonElement and become a case-sensitive JsonObject: "name" and "Name" are different keys
+    // (the web defaults would build a case-insensitive object and fail with a 500 on such duplicates).
+    public sealed record FormRequest(int? RowId, JsonElement? Values, int? Index)
+    {
+        public JsonObject? Object => Values is { ValueKind: JsonValueKind.Object } v ? JsonObject.Create(v) : null;
+    }
     public sealed record SaveFormRequest(string? Title);
 
     public static Action<UserContext> Map(RouteGroupBuilder api, CrmApp crm, FormStore store, Func<HttpContext, UserContext> user)
@@ -46,7 +51,7 @@ internal static class FormsApi
         }
 
         SavedForm Owned(int id, UserContext ctx) => store.Find(id, ctx) ?? throw new NotFoundException($"form {id}");
-        JsonObject Values(FormRequest body) => body.Values ?? throw new BadHttpRequestException("values are required");
+        JsonObject Values(FormRequest body) => body.Object ?? throw new BadHttpRequestException("values must be an object");
 
         object Summary(SavedForm f, UserContext ctx) => new
         {
@@ -104,7 +109,7 @@ internal static class FormsApi
         api.MapPost("/forms/{id:int}/commands/{name}", (int id, string name, FormRequest body, HttpContext http, CancellationToken ct) => Guard(async () =>
         {
             var ctx = user(http);
-            var (set, result) = await crm.Forms.RunCommand(Owned(id, ctx).Spec, name, Values(body), body.Index, ctx, ct);
+            var (set, result) = await crm.Forms.RunCommand(Owned(id, ctx).Spec, name, Values(body), body.RowId, body.Index, ctx, ct);
             return Results.Ok(new { set, warnings = result.Warnings, links = result.Links });
         }));
 
@@ -121,7 +126,7 @@ internal static class FormsApi
             if (f.State != TileState.Saved)
                 throw new ConflictException(TilesApi.Pick(ctx, "najpierw dodaj formularz", "add the form first"));
             var (result, rootId) = crm.Forms.Submit(f.Spec, body.RowId, Values(body), ctx);
-            var notes = await crm.Forms.AfterSave(f.Spec, Values(body), ctx, ct);
+            var notes = await crm.Forms.AfterSave(f.Spec, rootId, ctx, ct);
             store.Used(f.Id, ctx);
             return Results.Ok(new { diff = result.Diff, rootId, notes });
         }));

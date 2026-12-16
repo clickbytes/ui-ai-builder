@@ -89,6 +89,9 @@ public sealed class FormValidator(DataSchema schema, AccessPolicy acl, ICommandC
                 return Done(spec);
             }
 
+            // Over the limits (or a JSON null list): refuse before walking anything, so a huge spec costs nothing.
+            if (Oversized()) return Done(spec);
+
             Parts(root);
             Sections(root);
             Compute();
@@ -97,6 +100,27 @@ public sealed class FormValidator(DataSchema schema, AccessPolicy acl, ICommandC
             Checks();
             RequiredForCreate(root);
             return Done(Filter());
+        }
+
+        private bool Oversized()
+        {
+            if (spec.Parts is null || spec.Sections is null || spec.Checks is null || spec.Commands is null
+                || spec.Sections.Any(s => s?.Fields is null || s.Fields.Any(f => f is null || f.Validate is null))
+                || spec.Commands.Any(c => c?.Args is null || c.Into is null)
+                || spec.Steps?.Any(st => st?.Sections is null) == true)
+            {
+                Bad("", "niekompletny formularz (brak listy)", "incomplete form (a list is missing)");
+                return true;
+            }
+            var big = spec.Parts.Count > FormLimits.Parts || spec.Sections.Count > FormLimits.Sections
+                || spec.Sections.Sum(s => s.Fields.Count) > FormLimits.Fields || spec.Commands.Count > FormLimits.Commands
+                || spec.Checks.Count > FormLimits.Checks || (spec.Steps?.Count ?? 0) > FormLimits.Steps;
+            var longText = spec.Sections.Any(s => s.Title is { Length: > 80 } || s.TitleEn is { Length: > 80 }
+                || s.Fields.Any(f => f.Label is { Length: > 80 } || f.LabelEn is { Length: > 80 }));
+            if (big) Bad("", $"formularz przekracza limity (części {FormLimits.Parts}, sekcje {FormLimits.Sections}, pola {FormLimits.Fields}, polecenia {FormLimits.Commands})",
+                $"the form exceeds the limits (parts {FormLimits.Parts}, sections {FormLimits.Sections}, fields {FormLimits.Fields}, commands {FormLimits.Commands})");
+            if (longText) Bad("", "tytuły sekcji i etykiety pól: najwyżej 80 znaków", "section titles and field labels: at most 80 characters");
+            return big || longText;
         }
 
         private FormValidationResult Done(FormSpec filtered) =>
@@ -168,6 +192,8 @@ public sealed class FormValidator(DataSchema schema, AccessPolicy acl, ICommandC
                         Bad($"{path}.pick", $"'{sp.Entity.Name}' nie ma pola '{pick.Field}'", $"'{sp.Entity.Name}' has no field '{pick.Field}'");
                     else if (!PickFits(pf, pick.Value))
                         Bad($"{path}.pick", $"wartość pick nie pasuje do pola '{pick.Field}'", $"the pick value does not fit the field '{pick.Field}'");
+                    else if (acl.Column(ctx.Role, sp.Entity.Name, pick.Field) != ColumnRule.Visible)
+                        Bad($"{path}.pick", $"pole '{pick.Field}' jest niewidoczne dla roli {RoleLabel()}", $"the field '{pick.Field}' is not visible to the role {RoleLabel()}");
                 }
                 if (p.Create && !isChild)
                     Bad(path, "create dotyczy tylko elementów podrzędnych", "create applies to children only");

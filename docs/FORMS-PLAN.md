@@ -302,3 +302,33 @@ Waves:
    6. Everything again in EN.
    7. The "Zmiana adresu" wizard runs end to end.
 3. The N11 reports have no open critical or high defects.
+
+
+## Status (2026-12-16)
+
+All nodes done. Commits: N0 `a3b5bb0`, N1 `2256525`, N3 `be9e2e5`, N2 `ea11d5a`, N4 `ea7dda3`, N5 `e9560a8`,
+N6 `6c46ae0`, N7 `50f096c`, N9 `672d8ad`, N10 `15571fa`, N8 `73fb031`, N10u `2f1d5f5`, N12 (fixes and docs) last.
+
+Changes of plan:
+- N4 (validator) moved from C to A, because A was free after N2 and C was on N5; review independence kept (B reviewed it).
+- Demo step 5: Piotr (IT manager) sees no customers, so Jan (sales manager) shows the masked private phone.
+- "Billing same as correspondence" is not a model field: the billing section shows for companies (`root.kind eq company`).
+- Merge: the client sends `_original` (values as loaded) per row; same-field changes give 409, others merge.
+
+Live checks: lead over HTTP (load, lookup, preview, submit, conflict, forged ids, NIP, roles, create); D in headless
+Edge with real clicks (edit, duplicate warning, create, read-only, masked phone, EN, wizard, conflict "mine");
+A (copilot via opencode: 14–79 s per form plan, 3–5 s per fill); B (merge and audit with ewa and barbara).
+
+Reviews (N11a by A on the write path, N11b by B on expressions/validator/copilot): no data leak and no write outside
+scope. Fixed in N12: a huge spec overflowed the stack (validator now refuses over-limit or null lists before walking);
+computed fields recomputed until stable (order could let a client value through); on-save commands only after a
+submit and with ids and values read by the server; wrong types of `_id`/`_version`/`_delete` and case-duplicate keys
+gave 500 (now 422, values bound case-sensitively); a picked part (billing) could be created twice; text capped at
+1000 characters; data shape checked per part; sub-lists capped at 50 rows; menu sections must exist; a pick on a
+non-visible field is refused; the picked field is read-only on existing rows; malformed model output tries the next
+model instead of 500.
+
+Open: `_original` is trusted (a client can claim it loaded the current value and overwrite a concurrent change it
+never saw; it is not a scope bypass); `upper`/`lower` and number formatting differ between C# and JS for rare
+characters and very large or small numbers; paste-and-fill suggestions are type-checked but not rule-checked; the
+Claude planner's form and fill paths compiled but were not run live; the audit stores values in the writer's language.

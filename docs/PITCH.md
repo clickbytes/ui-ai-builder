@@ -35,6 +35,10 @@ Iteration of 2026-12-16 (5-minute timebox). Hypotheses, not validated with buyer
 **Update (anchors):** open the demo in a list the buyer recognises, not on the board: ✨ on Ewa's row
 ("her leave and remind her"), ✨ on the close-date column ("red when overdue"). "Ask where you work."
 
+**Update (forms):** after the ✨ moments, edit something real: ⋯ on a customer → "Kontakt z adresem"; type a postal
+code and the city fills in, type an e-mail that exists and the duplicate shows up, Save shows exactly what changes in
+two tables. Then paste an e-mail signature into "Wklej i wypełnij". "Business logic, without a developer, inside the ACL."
+
 ## What must look good (demo build priorities)
 
 1. **Speed:** an answer in under 5 s (local model now 3–8 s); show progress ("I am reading the leave data you can see…").

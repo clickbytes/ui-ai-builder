@@ -153,10 +153,22 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
     /// <summary>Overwrites every computed field with the server's value (the client's value is ignored).</summary>
     private void Recompute(FormSpec form, JsonObject values)
     {
-        foreach (var s in form.Sections)
-            foreach (var f in s.Fields.Where(f => f.Compute is not null))
+        // Computes may depend on each other in any order (the validator refuses loops), so repeat until nothing changes:
+        // a computed field never keeps a value the client sent.
+        var computes = form.Sections.SelectMany(s => s.Fields.Where(f => f.Compute is not null).Select(f => (s, f))).ToList();
+        for (var pass = 0; pass <= computes.Count; pass++)
+        {
+            var changed = false;
+            foreach (var (s, f) in computes)
                 foreach (var (row, part, index) in RowsOf(form, values, s.Part))
-                    row[f.Field] = Eval(f.Compute!.Value, values, part, index) is { } v ? JsonSerializer.SerializeToNode(v) : null;
+                {
+                    var next = Eval(f.Compute!.Value, values, part, index) is { } v ? JsonSerializer.SerializeToNode(v) : null;
+                    if (JsonNode.DeepEquals(next, row[f.Field])) continue;
+                    row[f.Field] = next;
+                    changed = true;
+                }
+            if (!changed) return;
+        }
     }
 
     private static IEnumerable<(JsonObject Row, string? ManyPart, int Index)> RowsOf(FormSpec form, JsonObject values, string part)
@@ -169,10 +181,10 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
         }
         if (values[part] is not JsonArray arr) yield break;
         var i = 0;
-        foreach (var node in arr)
+        foreach (var node in arr.Take(FormLimits.SubListRows))
         {
             if (node is not JsonObject r) continue;
-            if (r[FormValueKeys.Delete]?.GetValue<bool>() == true) continue;
+            if (BoolKey(r, FormValueKeys.Delete, part)) continue;
             yield return (r, part, i++);
         }
     }
@@ -260,7 +272,7 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
     {
         var set = Plan(spec, rowId, submitted, ctx);
         var result = data.Write(set, ctx, form: spec.Title);   // N9 (B): the form's title goes to the audit
-        var rootId = rowId ?? (result.CreatedIds.TryGetValue(0, out var id) ? id : null);
+        var rootId = spec.Mode == FormModes.Create ? (result.CreatedIds.TryGetValue(0, out var id) ? id : null) : rowId;
         return (result, rootId);
     }
 
@@ -297,6 +309,13 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
                     var before = loaded is not null && !isNew && loaded.ContainsKey(f.Field) ? loaded[f.Field] : old?[f.Field];
                     var changed = !JsonNode.DeepEquals(value, before);
                     if (st is null || !st.Visible) continue;
+                    // The field that picks the row (e.g. kind = billing, isPrimary) cannot be changed on an existing row.
+                    var pickField = part != "root" && form.Parts.FirstOrDefault(p => p.Name == part)?.Pick?.Field == f.Field;
+                    if (pickField && !isNew)
+                    {
+                        if (changed) errors.Add(new(path, L(ctx, "tego pola nie można zmienić", "this field cannot be changed")));
+                        continue;
+                    }
                     if (f.Compute is null && st.ReadOnly)
                     {
                         // A read-only field of a new row gets the form's default, evaluated here, whatever the client sent.
@@ -311,6 +330,11 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
                     }
                     if (!isNew && !changed) continue;
                     if (isNew && value is null) continue;
+                    if (value is JsonValue tv && tv.TryGetValue<string>(out var text) && text.Length > MaxText)
+                    {
+                        errors.Add(new(path, L(ctx, $"najwyżej {MaxText} znaków", $"at most {MaxText} characters")));
+                        continue;
+                    }
                     result[f.Field] = JsonSerializer.SerializeToElement(value);
                     if (loaded is not null && !isNew && originals is not null) originals[f.Field] = JsonSerializer.SerializeToElement(before);
                 }
@@ -328,7 +352,7 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
             var rootFields = Fields("root", rootRow, rootOld, null, 0, false, originals);
             changes.Add(new RowChange
             {
-                Entity = root.Name, Id = rowId, Version = rootRow[FormValueKeys.Version]?.GetValue<int>(),
+                Entity = root.Name, Id = rowId, Version = IntKey(rootRow, FormValueKeys.Version, "root"),
                 Fields = rootFields, Original = rootRow[FormValueKeys.Original] is JsonObject ? originals : null,
             });
         }
@@ -345,30 +369,40 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
                     JsonArray a => a.OfType<JsonObject>(),
                     JsonObject o => [o],
                     _ => [],
-                }).FirstOrDefault(r => r[FormValueKeys.Id]?.GetValue<int>() == id);
+                }).FirstOrDefault(r => r[FormValueKeys.Id] is JsonValue v && v.TryGetValue<int>(out var rid) && rid == id);
 
+            // The shape must match the part: an object for "one", an array of objects for "many".
+            var shapeOk = values[part.Name] switch
+            {
+                null => true,
+                JsonArray a => part.Kind == PartKinds.Many && a.All(x => x is JsonObject) && a.Count <= FormLimits.SubListRows,
+                JsonObject => part.Kind != PartKinds.Many,
+                _ => false,
+            };
+            if (!shapeOk) { errors.Add(new(part.Name, L(ctx, "niepoprawny kształt danych", "invalid data shape"))); continue; }
             IEnumerable<(JsonObject Row, int Index)> submittedRows = values[part.Name] switch
             {
                 JsonArray a => a.OfType<JsonObject>().Select((r, i) => (r, i)),
                 JsonObject o => [(o, 0)],
                 _ => [],
             };
+            // A "one" part that already has its row (e.g. the billing address) is updated, never created a second time.
+            var loadedOne = part.Kind != PartKinds.Many && current[part.Name] is JsonObject lo && lo[FormValueKeys.Id] is not null;
             var liveIndex = 0;
             foreach (var (row, _) in submittedRows)
             {
-                var deleted = row[FormValueKeys.Delete]?.GetValue<bool>() == true;
+                var deleted = BoolKey(row, FormValueKeys.Delete, part.Name);
                 var manyPart = part.Kind == PartKinds.Many ? part.Name : null;
                 var index = deleted ? -1 : liveIndex++;
-                if (row[FormValueKeys.Id] is { } idNode)
+                if (IntKey(row, FormValueKeys.Id, part.Name) is { } id)
                 {
-                    var id = idNode.GetValue<int>();
                     var old = Loaded(id);
                     if (old is null)
                     {
                         errors.Add(new($"{part.Name}", L(ctx, "ten wiersz nie należy do formularza", "this row does not belong to the form")));
                         continue;
                     }
-                    var version = row[FormValueKeys.Version]?.GetValue<int>();
+                    var version = IntKey(row, FormValueKeys.Version, part.Name);
                     if (deleted)
                     {
                         if (part.Kind != PartKinds.Many) { errors.Add(new(part.Name, L(ctx, "nie można usunąć", "cannot delete"))); continue; }
@@ -389,6 +423,11 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
                     if (deleted) continue;
                     var fields = Fields(part.Name, row, null, manyPart, index, true);
                     if (fields.Count == 0) continue; // an untouched empty part: nothing to create
+                    if (loadedOne)
+                    {
+                        errors.Add(new(part.Name, L(ctx, "ten wiersz już istnieje; odśwież formularz", "this row already exists; reload the form")));
+                        continue;
+                    }
                     if (child is null || !(part.Create || part.Kind == PartKinds.Many))
                     {
                         errors.Add(new(part.Name, L(ctx, "tu nie można dodać wiersza", "a row cannot be added here")));
@@ -413,23 +452,55 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
 
     // ---------- commands ----------
 
+    /// <summary>Row ids in the values come from the server's load: a client cannot point a command at another row.</summary>
+    private void ServerIds(FormSpec form, JsonObject values, int? rowId, UserContext ctx)
+    {
+        var loaded = form.Mode == FormModes.Edit && rowId is not null ? Read(form, rowId, ctx) : null;
+        foreach (var name in form.Parts.Select(p => p.Name).Prepend("root"))
+        {
+            switch (values[name])
+            {
+                case JsonObject row:
+                    var id = (loaded?[name] as JsonObject)?[FormValueKeys.Id]?.DeepClone();
+                    row["id"] = id; row[FormValueKeys.Id] = id?.DeepClone();
+                    break;
+                case JsonArray rows:
+                    var ids = (loaded?[name] as JsonArray)?.OfType<JsonObject>()
+                        .Select(r => r[FormValueKeys.Id]?.ToJsonString()).ToHashSet() ?? [];
+                    foreach (var r in rows.OfType<JsonObject>())
+                        if (r[FormValueKeys.Id]?.ToJsonString() is not { } rid || !ids.Contains(rid)) { r["id"] = null; r[FormValueKeys.Id] = null; }
+                        else r["id"] = r[FormValueKeys.Id]!.DeepClone();
+                    break;
+            }
+        }
+    }
+
     /// <summary>Runs a command of the form with arguments evaluated from the values; returns paths to set.</summary>
     public async Task<(Dictionary<string, JsonElement?> Set, CommandResult Result)> RunCommand(
-        FormSpec spec, string name, JsonObject submitted, int? rowIndex, UserContext ctx, CancellationToken ct)
+        FormSpec spec, string name, JsonObject submitted, int? rowId, int? rowIndex, UserContext ctx, CancellationToken ct,
+        bool afterSave = false)
     {
         var checkedForm = Check(spec, ctx);
         var form = checkedForm.Filtered;
         var cmd = form.Commands.FirstOrDefault(c => c.Name == name)
             ?? throw new NotFoundException($"command {name}");
+        // On-save commands (e.g. notifyOwner) run only after a successful submit, never on request.
+        if (cmd.On == CommandTriggers.Save && !afterSave) throw new NotFoundException($"command {name}");
         var def = commands.Find(name) ?? throw new NotFoundException($"command {name}");
         if (!commands.For(ctx, data.Acl).Contains(def))
             throw new AccessDeniedException($"role '{ctx.Role}' may not run '{name}'");
         var values = (JsonObject)submitted.DeepClone();
+        ServerIds(form, values, rowId, ctx);
         Recompute(form, values);
         var manyPart = cmd.Field?.Split('.')[0] is { } p && form.Parts.Any(x => x.Name == p && x.Kind == PartKinds.Many) ? p : null;
         var args = new Dictionary<string, JsonElement?>(StringComparer.Ordinal);
         foreach (var (arg, e) in cmd.Args)
-            args[arg] = Eval(e, values, manyPart, rowIndex ?? 0) is { } v ? JsonSerializer.SerializeToElement(v) : null;
+            args[arg] = Eval(e, values, manyPart, rowIndex ?? 0) switch
+            {
+                null => null,
+                string str when str.Length > MaxText => JsonSerializer.SerializeToElement(str[..MaxText]),
+                var v => JsonSerializer.SerializeToElement(v),
+            };
         var result = await def.RunAsync(args, ctx, ct);
         var set = new Dictionary<string, JsonElement?>(StringComparer.Ordinal);
         foreach (var (path, resultField) in cmd.Into)
@@ -439,19 +510,43 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
     }
 
     /// <summary>Runs the form's on-save commands after a successful submit (e.g. notifyOwner). Failures become warnings.</summary>
-    public async Task<IReadOnlyList<string>> AfterSave(FormSpec spec, JsonObject submitted, UserContext ctx, CancellationToken ct)
+    public async Task<IReadOnlyList<string>> AfterSave(FormSpec spec, int? rootId, UserContext ctx, CancellationToken ct)
     {
         var warnings = new List<string>();
         var form = Check(spec, ctx).Filtered;
+        // On-save commands read the saved data as the server has it now, not the values the client sent.
+        var saved = rootId is { } id ? Read(form with { Mode = FormModes.Edit }, id, ctx) : null;
         foreach (var cmd in form.Commands.Where(c => c.On == CommandTriggers.Save))
         {
-            try { warnings.AddRange((await RunCommand(spec, cmd.Name, submitted, null, ctx, ct)).Result.Warnings); }
+            if (saved is null) break;
+            try { warnings.AddRange((await RunCommand(spec, cmd.Name, saved, rootId, null, ctx, ct, afterSave: true)).Result.Warnings); }
             catch (Exception e) when (e is AccessDeniedException or NotFoundException or InvalidOperationException) { warnings.Add(e.Message); }
         }
         return warnings;
     }
 
     private static string L(UserContext ctx, string pl, string en) => Localizer.Pick(ctx, pl, en);
+
+    /// <summary>A technical key (_id, _version) as an int; anything else is a 422, never a 500.</summary>
+    private static int? IntKey(JsonObject row, string key, string path)
+    {
+        var node = row[key];
+        if (node is null) return null;
+        if (node is JsonValue v && v.TryGetValue<int>(out var i)) return i;
+        if (node is JsonValue d && d.TryGetValue<double>(out var x) && x == Math.Floor(x) && x is >= int.MinValue and <= int.MaxValue) return (int)x;
+        throw new FormValidationException([new($"{path}.{key}", "invalid " + key)]);
+    }
+
+    private static bool BoolKey(JsonObject row, string key, string path)
+    {
+        var node = row[key];
+        if (node is null) return false;
+        if (node is JsonValue v && v.TryGetValue<bool>(out var b)) return b;
+        throw new FormValidationException([new($"{path}.{key}", "invalid " + key)]);
+    }
+
+    /// <summary>Longest text a form may write into one field.</summary>
+    public const int MaxText = 1000;
 }
 
 /// <summary>The role may not use this form (403-like refusal with reasons, answered as 422 {reasons}).</summary>
