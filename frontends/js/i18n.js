@@ -225,6 +225,12 @@ const DICT = {
     'wand.discard': 'Odrzuć',
     'wand.added': 'Dodano.',
     'wand.discarded': 'Szkic odrzucony.',
+    'row.expand': 'Pokaż panel wiersza',
+    'row.collapse': 'Ukryj panel wiersza',
+    'row.menu': 'Akcje wiersza',
+    'row.more': 'Pokazano {shown} z {total} wierszy',
+    'pill.menu': 'Opcje elementu',
+    'pill.remove': 'Usuń ten element',
   },
   en: {
     'app.title': 'Alive · micro-CRM',
@@ -446,6 +452,12 @@ const DICT = {
     'wand.discard': 'Discard',
     'wand.added': 'Added.',
     'wand.discarded': 'Draft discarded.',
+    'row.expand': 'Show row panel',
+    'row.collapse': 'Hide row panel',
+    'row.menu': 'Row actions',
+    'row.more': 'Showing {shown} of {total} rows',
+    'pill.menu': 'Item options',
+    'pill.remove': 'Remove this item',
   },
 };
 

@@ -35,9 +35,9 @@ th .anchor-point { width: 18px; height: 18px; font-size: 10px; margin-left: 4px;
 .sidebar h3 .anchor-point { width: 18px; height: 18px; font-size: 10px; margin-left: 6px; }
 .panel-title .anchor-point { width: 24px; height: 24px; font-size: 13px; margin-left: 10px; }
 
-/* row point: a narrow last column */
-th.anchor-head { width: 40px; }
-td.anchor-cell { width: 40px; text-align: center; padding: 4px 6px; }
+/* row point and row controls: a narrow last column (wand, chevron, ⋯ side by side) */
+th.anchor-head { width: 1%; white-space: nowrap; }
+td.anchor-cell { width: 1%; white-space: nowrap; text-align: right; padding: 4px 6px; }
 
 /* selection toolbar: shown above the table when rows are ticked */
 .selection-bar {
@@ -91,3 +91,105 @@ body.build-mode .selection-bar { outline: 1px dashed rgba(37, 99, 235, .5); outl
 .wand-dialog .wand-out .notice { font-size: 15px; }
 .wand-draft-title { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; font-size: 17px; }
 .wand-draft .row { margin-top: 10px; }
+
+/* ✨ in place (anchors-render.js): badges, row controls, row panels, banner strip, drafts, popovers */
+
+/* badges: one pill after the value, one per anchored badge tile (max 3 per cell) */
+.anchor-pill {
+  display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; padding: 1px 8px;
+  border: 1px solid transparent; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.5;
+  white-space: nowrap; vertical-align: middle;
+}
+.anchor-pill.tone-ok { background: #e7f6ec; color: var(--ok); }
+.anchor-pill.tone-warn { background: var(--warn-bg); color: var(--warn); }
+.anchor-pill.tone-bad { background: var(--danger-bg); color: var(--danger); }
+.anchor-pill.tone-info { background: var(--accent-bg); color: var(--accent); }
+.anchor-pill.draft { background: #fff; border-style: dashed; border-color: currentColor; }
+button.pill-more {
+  padding: 0 3px; margin: 0 -3px 0 2px; border: 0; border-radius: 4px; background: none; box-shadow: none;
+  color: inherit; font-size: 13px; line-height: 1;
+}
+button.pill-more:hover { background: rgba(15, 23, 42, .08); }
+td.anchor-draft-cell { outline: 1px dashed var(--accent); outline-offset: -3px; }
+th.anchor-col-draft { outline: 1px dashed var(--accent); outline-offset: -3px; }
+
+/* row controls in the trailing cell: chevron (row panel), ⋯ (row actions), draft chip */
+button.anchor-row-btn {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; min-width: 0; padding: 0; margin-left: 4px;
+  border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--muted);
+  font-size: 14px; line-height: 1; vertical-align: middle; box-shadow: none;
+}
+button.anchor-row-btn:hover:not(:disabled) { color: var(--text); border-color: #c9d0d8; box-shadow: none; }
+button.anchor-expand svg { transition: transform .15s ease; }
+button.anchor-expand[aria-expanded="true"] svg { transform: rotate(90deg); }
+button.anchor-draft-chip {
+  display: inline-flex; align-items: center; margin-left: 6px; padding: 2px 9px;
+  border: 1px dashed var(--accent); border-radius: 999px; background: #fff; color: var(--accent);
+  font-size: 12px; font-weight: 600; line-height: 1.4; vertical-align: middle; box-shadow: none;
+}
+.anchor-draft-label {
+  display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--accent-bg); color: var(--accent);
+  font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap;
+}
+
+/* banner strip: mini tile cards above the table */
+.anchor-zone { display: grid; gap: 10px; margin: 0 0 12px; }
+.anchor-strip { display: flex; gap: 12px; overflow-x: auto; padding: 2px 2px 6px; }
+.anchor-strip-item { flex: 0 0 240px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.anchor-strip .tile-card { min-height: 0; padding: 12px 14px; }
+.anchor-strip .tile-card .face { margin: 6px 0 4px; }
+.anchor-strip .tile-card .face .big { font-size: 30px; }
+.anchor-draft-item .tile-card { border-style: dashed; border-color: var(--accent); }
+
+/* drafts: a dashed bar where a draft lives (column, selection), and its Add / Discard */
+.anchor-draft-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px;
+  border: 1px dashed var(--accent); border-radius: 10px; background: #fbfdff;
+}
+.anchor-draft-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* row panel: a full-width row under the data row */
+.anchor-panel-row > td { padding: 4px 12px 12px; background: #fbfcfe; border-bottom: 1px solid var(--line); }
+.anchor-panel { display: grid; gap: 10px; padding-top: 6px; }
+.anchor-tile { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.anchor-tile.draft { border: 1px dashed var(--accent); background: #fbfdff; }
+.anchor-tile-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.anchor-tile-head .tile-icon { width: 26px; height: 26px; border-radius: 8px; }
+.anchor-tile-head .tile-icon svg { width: 16px; height: 16px; }
+.anchor-tile-title { flex: 1; min-width: 0; font-weight: 600; }
+.anchor-tile .face { margin: 4px 0 8px; }
+.anchor-tile .face .big { font-size: 28px; }
+.anchor-tile .table-wrap { max-height: 220px; overflow: auto; }
+.anchor-tile table { font-size: 13px; }
+.anchor-tile table th, .anchor-tile table td { padding: 4px 8px; }
+.anchor-tile-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.anchor-flow { margin-top: 8px; }
+.anchor-flow .effects { max-height: 220px; }
+
+/* popovers: row ⋯ menu, row action preview, draft effects, pill options */
+.anchor-pop {
+  position: fixed; z-index: 60; width: max-content; min-width: 240px; max-width: min(420px, 92vw); max-height: 70vh;
+  overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+  color: var(--text); font-size: 14px; box-shadow: 0 12px 30px rgba(15, 23, 42, .18);
+}
+.anchor-pop .effects { max-height: 240px; }
+.anchor-pop .effect { padding: 8px 10px; }
+button.pop-item {
+  display: block; width: 100%; text-align: left; padding: 7px 9px; border: 0; border-radius: 6px;
+  background: none; box-shadow: none;
+}
+button.pop-item:hover:not(:disabled) { background: var(--bg); }
+.anchor-draft-pop { display: grid; gap: 8px; min-width: 260px; }
+.anchor-draft-head { display: flex; align-items: center; gap: 8px; }
+
+/* selection bar: saved selection actions and the selection draft chip, before the wand point */
+.selection-bar button.sel-action { margin-left: 6px; }
+.selection-bar button.anchor-draft-chip { margin-left: 6px; }
+
+/* menu: anchored items under their section (a draft has Add / Discard under it) */
+.menu-anchor-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.menu-anchor-icon { display: inline-flex; color: var(--accent); }
+.menu-anchor-icon svg { width: 16px; height: 16px; }
+.menu-anchor-item.draft { display: grid; gap: 4px; padding-bottom: 6px; }
+.menu-anchor-item.draft > .anchor-draft-actions { padding: 0 8px; }
+.menu-anchor-item.draft > .menu-item { border: 1px dashed var(--accent); }

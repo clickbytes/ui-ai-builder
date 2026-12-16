@@ -1,15 +1,22 @@
 // ✨ wand: the build layer of the built-in screens. It decorates a shown screen with anchor points (row end,
 // column header, screen title, selection bar, menu section) taken from GET /api/screens/{id}/anchors, and opens the
 // wand dialog, which asks the copilot for an anchored item (POST /api/copilot/anchor). Rendering anchored items in
-// place (badges, row panels, drafts) is N7's job and plugs in through registerAnchorRenderers().
+// place (badges, row panels, drafts) is N7's job (anchors-render.js) and plugs in through registerAnchorRenderers().
 //
 // Hook API for N7 (anchors-render.js):
 //   registerAnchorRenderers({
-//     onScreenLoaded(screenId, anchorsResponse, tableEl), // after each decoration of a built screen (also on re-render)
-//     anchorDraft(response, anchor),                      // on 200 from POST /api/copilot/anchor; if absent, the dialog shows the draft
+//     onScreenLoaded(screenId, anchorsResponse, tableEl, root), // after each decoration of a built screen (also on re-render)
+//     anchorDraft(response, anchor),  // on 200 from POST /api/copilot/anchor; true = drawn in place (the dialog closes),
+//                                     // false = the dialog shows its own draft summary (Add / Discard)
+//     onMenuLoaded(menuAnchors),      // {key, slots, items} from GET /api/menu/anchors, after each load
+//     onSelectionBar(bar, info),      // the selection bar of the screen on show, after each change of the ticks
+//                                     // info = {screenId, rowIds, selectionActions}
 //   })
 //   lastAnchors(screenId)  -> last GET /api/screens/{id}/anchors answer for this user and language, or null
 //   findSlot(slots, target, field?) -> slot of a response, or null
+//   reloadAnchors(screenId)   -> fetches the screen's anchors again and re-renders the screen on show
+//   repaintScreen(screenId)   -> re-renders the screen on show from memory (no request), if it is that screen
+//   shownScreen()             -> {screenId, root} of the screen on show, or null
 //
 // DOM left for N7: table[data-row] on each tbody tr (value = row _id); th/td[data-field] on columns;
 // td.anchor-cell at the end of each row; h2.panel-title (the screen title); div.selection-bar above .table-wrap.
@@ -23,9 +30,9 @@ const PROGRESS = ['wand.p1', 'wand.p2', 'wand.p3', 'wand.p4'];
 const PROGRESS_MS = 1500; // rotating progress lines, as in tiles-compose.js
 const ROW_TARGETS = ['screen.row.detail', 'screen.row.action'];
 
-const renderers = { onScreenLoaded: null, anchorDraft: null };
+const renderers = { onScreenLoaded: null, anchorDraft: null, onMenuLoaded: null, onSelectionBar: null };
 const cache = new Map();   // screenId -> { key, data }; key = login|lang, so a user or language switch refetches
-let menuCache = null;      // { key, slots }: the menu target is learnt from any anchors answer (probed for the first screen)
+let menuCache = null;      // { key, slots, items }: GET /api/menu/anchors (the menu target's slots and the anchored menu items)
 let probing = null;        // key of a menu probe in flight
 let attached = null;       // the screen on show: { screenId, title, root, columns, rowsById, slots, rerender }
 let selBar = null;         // the selection toolbar of the screen on show
@@ -35,9 +42,11 @@ let build = localStorage.getItem(BUILD_KEY) === '1';
 
 // ---------- public API ----------
 
-export function registerAnchorRenderers({ onScreenLoaded, anchorDraft } = {}) {
+export function registerAnchorRenderers({ onScreenLoaded, anchorDraft, onMenuLoaded, onSelectionBar } = {}) {
   if (onScreenLoaded) renderers.onScreenLoaded = onScreenLoaded;
   if (anchorDraft) renderers.anchorDraft = anchorDraft;
+  if (onMenuLoaded) renderers.onMenuLoaded = onMenuLoaded;
+  if (onSelectionBar) renderers.onSelectionBar = onSelectionBar;
 }
 
 export function lastAnchors(screenId) {
@@ -50,6 +59,22 @@ export function findSlot(slots, target, field) {
 }
 
 export function isBuildMode() { return build; }
+
+/** The screen on show (its panel is in the page), or null. */
+export function shownScreen() {
+  return attached && attached.root.isConnected ? { screenId: attached.screenId, root: attached.root } : null;
+}
+
+/** Re-renders the screen on show from memory (its anchors are the last answer). */
+export function repaintScreen(screenId) {
+  if (attached?.screenId === screenId && attached.root.isConnected) attached.rerender?.();
+}
+
+/** Fetches the anchors of a screen again (after an add, a discard, a run or a remove), then re-renders it. */
+export async function reloadAnchors(screenId) {
+  await loadAnchors(screenId, true);
+  repaintScreen(screenId);
+}
 
 /** Calls fn(on) after the "Build here" switch changes. Returns an unsubscribe function. */
 export function onBuildModeChange(fn) {
@@ -83,6 +108,7 @@ export async function attachScreen({ screenId, title, root, result, refresh = fa
     rowsById: new Map(result.rows.map((r) => [String(r._id), r])),
     rerender,
     slots: [],
+    selectionActions: [],
   };
   attached = view;
   selBar = null;
@@ -90,12 +116,12 @@ export async function attachScreen({ screenId, title, root, result, refresh = fa
     const resp = await loadAnchors(screenId, refresh);
     if (attached !== view || !root.isConnected || !resp) return;
     view.slots = Array.isArray(resp.slots) ? resp.slots : [];
-    menuCache = { key: contextKey(), slots: view.slots };
+    view.selectionActions = Array.isArray(resp.selectionActions) ? resp.selectionActions : [];
     decorate(view);
     decorateMenu();
     updateSelectionBar();
     try {
-      renderers.onScreenLoaded?.(screenId, resp, root.querySelector('table'));
+      renderers.onScreenLoaded?.(screenId, resp, root.querySelector('table'), root);
     } catch (e) { console.error('anchors: onScreenLoaded failed', e); }
   } catch (e) {
     console.error('anchors: decoration failed', e);
@@ -226,6 +252,9 @@ function updateSelectionBar() {
     wrap.before(selBar);
   }
   selBar.querySelector('.sel-count').textContent = t('data.selected', { n });
+  try {
+    renderers.onSelectionBar?.(selBar, { screenId: view.screenId, rowIds: [...selection.ids], selectionActions: view.selectionActions });
+  } catch (e) { console.error('anchors: onSelectionBar failed', e); }
 }
 
 // ---------- menu section headers ----------
@@ -246,18 +275,44 @@ function decorateMenu() {
   }
 }
 
-/** The menu target is not screen-bound: ask for the first screen once per user and language. */
-function probeMenu() {
+/**
+ * The menu target is not screen-bound: GET /api/menu/anchors gives its slots (the section buttons here) and the
+ * anchored menu items (drawn by anchors-render.js through onMenuLoaded). Kept per user and language.
+ */
+async function loadMenu(refresh) {
   const key = contextKey();
-  if (menuCache?.key === key || probing === key) return;
-  const first = session.me?.screens?.[0];
-  if (!first) return;
+  if (!refresh) {
+    if (menuCache?.key === key) return menuCache;
+    if (probing === key) return null;
+  }
   probing = key;
-  loadAnchors(first.id, false).then((resp) => {
-    if (probing === key) probing = null;
-    menuCache = { key, slots: resp?.slots ?? [] };
-    decorateMenu();
-  });
+  let data = null;
+  try {
+    data = await api('GET', '/api/menu/anchors');
+  } catch {
+    data = null;
+  }
+  if (probing === key) probing = null;
+  if (!data) return null;
+  menuCache = {
+    key,
+    slots: Array.isArray(data.slots) ? data.slots : [],
+    items: Array.isArray(data.items) ? data.items : [],
+  };
+  decorateMenu();
+  try {
+    renderers.onMenuLoaded?.(menuCache);
+  } catch (e) { console.error('anchors: onMenuLoaded failed', e); }
+  return menuCache;
+}
+
+function probeMenu() {
+  loadMenu(false);
+}
+
+/** After a menu item was added, discarded or removed: the menu items are fetched again and repainted. */
+export function reloadMenu() {
+  return loadMenu(true);
 }
 
 function installMenu() {
@@ -471,9 +526,11 @@ function openWandDialog(place) {
     out.replaceChildren();
     if (renderers.anchorDraft) {
       try {
-        renderers.anchorDraft(resp, anchor);
-        dlg.close();
-        return;
+        // true = the renderer drew the draft in place; false = the dialog shows its own summary.
+        if (renderers.anchorDraft(resp, anchor) !== false) {
+          dlg.close();
+          return;
+        }
       } catch (e) {
         toast(friendlyError(e), true);
       }

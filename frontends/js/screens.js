@@ -4,6 +4,7 @@ import { t } from './i18n.js';
 import { catalogValues } from './catalog.js';
 import { tableView, summaryView } from './table.js';
 import { attachScreen, selectionFor, onBuildModeChange } from './anchors-wand.js';
+import './anchors-render.js'; // registers the in-place renderers (badges, row panels, banner, drafts)
 
 const main = () => document.getElementById('main');
 
