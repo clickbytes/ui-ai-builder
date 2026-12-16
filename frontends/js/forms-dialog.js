@@ -64,9 +64,10 @@ let active = null; // the one open form dialog
 /**
  * Opens the form for a saved root row (rowId) or an empty create form (rowId omitted).
  * onSaved(result) runs after a successful submit, once the dialog is closed.
- * @param {{id: string, rowId?: any, onSaved?: (result: any) => void}} opts
+ * A draft (the preview of POST /api/copilot/form) opens with draft = that preview: read-only, with Add and Discard.
+ * @param {{id: string, rowId?: any, onSaved?: (result: any) => void, draft?: object|null, notes?: any[]}} opts
  */
-export async function openFormDialog({ id, rowId = null, onSaved = () => {} }) {
+export async function openFormDialog({ id, rowId = null, onSaved = () => {}, draft = null, notes = [] }) {
   closeFormDialog();
   const head = h('div', { class: 'dlg-head' },
     h('span', { class: 'tile-icon', 'aria-hidden': 'true' }),
@@ -82,6 +83,7 @@ export async function openFormDialog({ id, rowId = null, onSaved = () => {} }) {
   document.body.append(dlg);
   const ctx = {
     id, rowId, onSaved, dlg, inner, head, body: loading, foot: null, mode: 'edit', readOnly: false,
+    draft: draft ? { notes: noteList(notes) } : null,
     form: null, today: null, fieldStates: {}, values: {}, loaded: new Map(), partByName: new Map(),
     fields: new Map(), sections: [], subs: new Map(), changeCmds: new Map(),
     serverErrors: new Map(), serverNotices: [], suggestions: new Map(), cmdSeq: new Map(), cmdTimers: new Map(),
@@ -95,7 +97,8 @@ export async function openFormDialog({ id, rowId = null, onSaved = () => {} }) {
   try {
     await loadExpr();
     if (!dlg.isConnected) return;
-    const data = await api('GET', loadUrl(ctx));
+    // A draft (POST /api/copilot/form) comes with its preview: shown as the load would show it, read-only.
+    const data = draft ? { ...draft, readOnly: true } : await api('GET', loadUrl(ctx));
     if (!dlg.isConnected) return;
     adopt(ctx, data);
     setTitle(ctx);
@@ -174,7 +177,17 @@ function normalizeValues(form, values) {
 
 function setTitle(ctx) {
   ctx.head.querySelector('.tile-icon').replaceChildren(icon(ctx.form.icon));
-  ctx.head.querySelector('h2').textContent = pick(ctx.form, 'title') || '';
+  const title = ctx.head.querySelector('h2');
+  title.textContent = pick(ctx.form, 'title') || '';
+  ctx.head.querySelector('.fm-draft-chip')?.remove();
+  if (ctx.draft) title.after(h('span', { class: 'badge fm-draft-chip' }, t('board.draft')));
+}
+
+/** The notes of a draft as text lines (the server's strings, never HTML). */
+function noteList(notes) {
+  return (Array.isArray(notes) ? notes : [])
+    .map((n) => (typeof n === 'string' ? n : String(n?.message ?? n?.text ?? '')))
+    .filter(Boolean);
 }
 
 function readAt(values, part, index, field) {
@@ -222,7 +235,9 @@ function render(ctx) {
   ctx.fields = new Map();
   ctx.sections = [];
   ctx.subs = new Map();
-  ctx.notices = h('div', { class: 'fm-notices' }, ...(ctx.serverNotices || []).map((m) => h('div', { class: 'notice error' }, String(m))));
+  ctx.notices = h('div', { class: 'fm-notices' },
+    ...(ctx.draft?.notes || []).map((m) => h('div', { class: 'notice' }, m)),
+    ...(ctx.serverNotices || []).map((m) => h('div', { class: 'notice error' }, String(m))));
   ctx.checksBox = h('div', { class: 'fm-checks' });
   ctx.cmdOut = h('div', { class: 'fm-cmd-out' });
   ctx.stepBox = wizard ? stepBar(ctx.form, ctx.visibleSteps, ctx.wizard.step) : null;
@@ -233,14 +248,16 @@ function render(ctx) {
   const body = h('div', { class: 'dlg-body fm-body' },
     ctx.notices,
     ctx.stepBox,
-    ctx.readOnly ? h('div', { class: 'notice warn fm-readonly' }, t('form.readOnlyNote')) : null,
+    ctx.draft ? h('div', { class: 'notice fm-readonly' }, t('form.draftNote'))
+      : ctx.readOnly ? h('div', { class: 'notice warn fm-readonly' }, t('form.readOnlyNote')) : null,
     !ctx.readOnly && !summary ? pasteBox(ctx) : null,
     sections,
     ctx.summaryBox,
     ctx.checksBox,
     buttonCommands(ctx),
     ctx.cmdOut);
-  paint(ctx, body, wizard ? wizardFoot(ctx, summary) : defaultFoot(ctx));
+  const extra = ctx.draft ? draftButtons(ctx) : [];
+  paint(ctx, body, wizard ? wizardFoot(ctx, summary, extra) : ctx.draft ? footBase(ctx, extra) : defaultFoot(ctx));
   // Server errors on fields that are not on this page (a check of another step) are listed at the top.
   for (const [key, msg] of ctx.serverErrors) {
     if (!ctx.fields.has(key)) ctx.notices.append(h('div', { class: 'notice error' }, String(msg)));
@@ -386,14 +403,58 @@ function defaultFoot(ctx) {
 }
 
 /** Back, then Next (or, on the summary, Submit; read-only has no Submit). */
-function wizardFoot(ctx, summary) {
+function wizardFoot(ctx, summary, extra = []) {
   const back = h('button', {
     type: 'button', disabled: prevVisible(ctx.visibleSteps, ctx.wizard.step) == null, onclick: () => wizardBack(ctx),
   }, t('form.stepBack'));
   let main = null;
   if (!summary) main = h('button', { type: 'button', class: 'primary', onclick: () => wizardNext(ctx) }, t('form.stepNext'));
   else if (!ctx.readOnly) main = h('button', { type: 'button', class: 'primary', onclick: () => summarySave(ctx) }, t('form.confirmSave'));
-  return footBase(ctx, [back, main]);
+  return footBase(ctx, [back, main, ...extra]);
+}
+
+/** A draft's own buttons: Discard (DELETE the draft) and Add (save it as a form). */
+function draftButtons(ctx) {
+  const add = h('button', { type: 'button', class: 'primary', onclick: () => draftAdd(ctx) }, t('form.draftAdd'));
+  const discard = h('button', { type: 'button', class: 'danger', onclick: () => draftDiscard(ctx) }, t('wand.discard'));
+  return [discard, add];
+}
+
+/** POST /api/forms/{id}/save: the draft becomes a form in its place; onSaved then refreshes that place. */
+async function draftAdd(ctx) {
+  if (ctx.busy) return;
+  setBusy(ctx, true, t('form.saveBusy'));
+  try {
+    const r = await api('POST', `/api/forms/${enc(ctx.id)}/save`, {});
+    if (!ctx.dlg.isConnected) return;
+    toast(t('wand.added'));
+    ctx.dlg.close();
+    ctx.onSaved?.(r);
+  } catch (e) {
+    if (!ctx.dlg.isConnected) return;
+    setBusy(ctx, false);
+    toast(friendlyError(e), true);
+  }
+}
+
+/** DELETE /api/forms/{id}: the draft is gone (a 404 means it is gone already). */
+async function draftDiscard(ctx) {
+  if (ctx.busy) return;
+  setBusy(ctx, true, '');
+  try {
+    await api('DELETE', `/api/forms/${enc(ctx.id)}`);
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) {
+      if (ctx.dlg.isConnected) {
+        setBusy(ctx, false);
+        toast(friendlyError(e), true);
+      }
+      return;
+    }
+  }
+  if (!ctx.dlg.isConnected) return;
+  toast(t('wand.discarded'));
+  ctx.dlg.close();
 }
 
 // ---------- wizard steps (forms-steps.js holds the helpers and the check call) ----------
@@ -605,7 +666,7 @@ function evaluate(ctx) {
     const computed = e.spec.compute != null;
     const locked = !!(ctx.readOnly || e.fstate.readOnly || masked || e.spec.readOnly || computed
       || ruleTrue(ctx, e.spec.readOnlyWhen, env, false));
-    const reason = ctx.readOnly ? t('form.readOnly')
+    const reason = ctx.readOnly ? (ctx.draft ? t('form.draftReason') : t('form.readOnly'))
       : masked ? (e.fstate.reason || t('form.masked'))
         : computed ? t('form.computed')
           : e.fstate.readOnly ? (e.fstate.reason || t('form.readOnly')) : null;
@@ -758,7 +819,7 @@ async function fill(ctx, ta, btn) {
   const text = ta.value.trim();
   if (!text || ctx.readOnly) return;
   btn.disabled = true;
-  setMsg(ctx.fillMsg, t('form.filling'), 'busy');
+  btn.replaceChildren(h('span', { class: 'spinner', 'aria-hidden': 'true' }), ' ', t('form.filling'));
   try {
     const r = await api('POST', `/api/forms/${enc(ctx.id)}/fill`, { text });
     if (!ctx.dlg.isConnected) return;
@@ -781,6 +842,7 @@ async function fill(ctx, ta, btn) {
     if (ctx.dlg.isConnected) setMsg(ctx.fillMsg, friendlyError(e), 'error');
   } finally {
     btn.disabled = false;
+    btn.textContent = t('form.fill');
   }
 }
 

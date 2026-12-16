@@ -187,22 +187,26 @@ export function parseDate(s) {
 
 const pad = (n, w) => String(n).padStart(w, '0');
 
-/** Integers below 1e15 without decimals, others by String(); outside 1e-4..1e15 the exponent notation differs from .NET: do not rely on it. */
+/** Number.prototype.toString; ExprRules.FormatNumber reproduces it exactly in C#. */
 export function formatNumber(d) {
-  return String(d);
+  return d === 0 ? '0' : String(d);
 }
 
-function upper(s) {
+// Case mapping identical to ExprRules.Upper/Lower: only up to U+024F, one-to-one, except "ı" (U+0131) and "ƛ" (U+019B).
+function mapCase(s, f) {
   let out = '';
-  for (const ch of s) { const u = ch.toUpperCase(); out += u.length === ch.length ? u : ch; }
+  for (const ch of s) {
+    const c = ch.codePointAt(0);
+    if (c > 0x24f || c === 0x131 || c === 0x19b) { out += ch; continue; }
+    const u = f(ch);
+    out += u.length === 1 ? u : ch;
+  }
   return out;
 }
 
-function lower(s) {
-  let out = '';
-  for (const ch of s) { const u = ch.toLowerCase(); out += u.length === ch.length ? u : ch; }
-  return out;
-}
+function upper(s) { return mapCase(s, (c) => c.toUpperCase()); }
+
+function lower(s) { return mapCase(s, (c) => c.toLowerCase()); }
 
 // ---------- named rules (mirror ExprRules.cs) ----------
 

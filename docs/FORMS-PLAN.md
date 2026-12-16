@@ -313,7 +313,8 @@ Changes of plan:
 - N4 (validator) moved from C to A, because A was free after N2 and C was on N5; review independence kept (B reviewed it).
 - Demo step 5: Piotr (IT manager) sees no customers, so Jan (sales manager) shows the masked private phone.
 - "Billing same as correspondence" is not a model field: the billing section shows for companies (`root.kind eq company`).
-- Merge: the client sends `_original` (values as loaded) per row; same-field changes give 409, others merge.
+- Merge: the server keeps what it showed each user per row and version (`VersionSnapshots` in FormEngine); a stale
+  submit merges against that snapshot: same-field changes give 409, others merge. A client `_original` is ignored.
 
 Live checks: lead over HTTP (load, lookup, preview, submit, conflict, forged ids, NIP, roles, create); D in headless
 Edge with real clicks (edit, duplicate warning, create, read-only, masked phone, EN, wizard, conflict "mine");
@@ -328,7 +329,11 @@ gave 500 (now 422, values bound case-sensitively); a picked part (billing) could
 non-visible field is refused; the picked field is read-only on existing rows; malformed model output tries the next
 model instead of 500.
 
-Open: `_original` is trusted (a client can claim it loaded the current value and overwrite a concurrent change it
-never saw; it is not a scope bypass); `upper`/`lower` and number formatting differ between C# and JS for rare
-characters and very large or small numbers; paste-and-fill suggestions are type-checked but not rule-checked; the
-Claude planner's form and fill paths compiled but were not run live; the audit stores values in the writer's language.
+Follow-up (same day): merge base held by the server instead of the client's `_original`; `upper`/`lower` and number
+text identical in C# and JS (only U+0000–U+024F case-mapped, except ı and ƛ; numbers laid out by the ECMAScript rules:
+328 numbers and the 166 interpreter cases equal); paste-and-fill normalizes and checks suggestions against the
+field's rules (NIP digits, postal code, +48 phone, lower-case e-mail; failing values dropped); the wand builds forms
+with a progress indicator (D).
+
+Open: the Claude planner's form and fill paths compiled but were not run live (no API credentials on this machine);
+the audit stores values in the writer's language; snapshots are in memory (a restart makes a stale submit strict).

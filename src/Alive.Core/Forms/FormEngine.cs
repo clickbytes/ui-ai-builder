@@ -25,6 +25,8 @@ public sealed record PathState(bool Visible, bool Required, bool ReadOnly);
 /// </summary>
 public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormValidator validator, ICommandCatalog commands, TimeProvider clock)
 {
+    private readonly VersionSnapshots snapshots = new();
+
     private DateOnly Today => DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
     private DataSchema Schema => data.Schema;
 
@@ -121,7 +123,11 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
             var id = Convert.ToInt32(row[ViewEngine.KeyColumn]);
             o[FormValueKeys.Id] = id;
             o["id"] = id;
-            if (data.VersionOf(entity.Name, id, ctx) is { } version) o[FormValueKeys.Version] = version;
+            if (data.VersionOf(entity.Name, id, ctx) is { } version)
+            {
+                o[FormValueKeys.Version] = version;
+                snapshots.Put(ctx.UserId, entity.Name, id, version, o);
+            }
             list.Add(o);
         }
         return list;
@@ -293,8 +299,9 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
         var changes = new List<RowChange>();
 
         // Fields of a part that the user may write: visible, not read-only (computed ones are written with the server value).
+        // snapshot: what THIS user was shown for the row at the version they submit (held by the server since their load).
         Dictionary<string, JsonElement> Fields(string part, JsonObject row, JsonObject? old, string? manyPart, int index, bool isNew,
-            Dictionary<string, JsonElement>? originals = null)
+            Dictionary<string, JsonElement>? originals = null, JsonObject? snapshot = null)
         {
             var result = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
             foreach (var s in form.Sections.Where(s => s.Part == part))
@@ -303,10 +310,11 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
                     var path = manyPart is null ? $"{part}.{f.Field}" : $"{part}[{index}].{f.Field}";
                     var st = states.GetValueOrDefault(path);
                     var value = row[f.Field];
-                    // N9 (B): a row may carry "_original" (the values as loaded); changes are then judged against it and passed on
-                    // as RowChange.Original so the unit of work can merge a stale version field by field.
-                    var loaded = row[FormValueKeys.Original] as JsonObject;
-                    var before = loaded is not null && !isNew && loaded.ContainsKey(f.Field) ? loaded[f.Field] : old?[f.Field];
+                    // Field-level merge: changes are judged against the values the server showed this user at the version they
+                    // loaded (never against a client's claim), and passed on as RowChange.Original so the unit of work can merge
+                    // a stale version field by field. Without a snapshot the version check stays strict.
+                    var loaded = isNew ? null : snapshot;
+                    var before = loaded is not null && loaded.ContainsKey(f.Field) ? loaded[f.Field] : old?[f.Field];
                     var changed = !JsonNode.DeepEquals(value, before);
                     if (st is null || !st.Visible) continue;
                     // The field that picks the row (e.g. kind = billing, isPrimary) cannot be changed on an existing row.
@@ -341,6 +349,9 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
             return result;
         }
 
+        JsonObject? Snapshot(string entity, int? id, int? version) =>
+            id is { } i && version is { } v ? snapshots.Get(ctx.UserId, entity, i, v) : null;
+
         // Root.
         var rootRow = values["root"] as JsonObject ?? new JsonObject();
         var rootOld = current["root"] as JsonObject;
@@ -349,11 +360,13 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
         else
         {
             var originals = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-            var rootFields = Fields("root", rootRow, rootOld, null, 0, false, originals);
+            var rootVersion = IntKey(rootRow, FormValueKeys.Version, "root");
+            var rootSnap = Snapshot(root.Name, rowId, rootVersion);
+            var rootFields = Fields("root", rootRow, rootOld, null, 0, false, originals, rootSnap);
             changes.Add(new RowChange
             {
-                Entity = root.Name, Id = rowId, Version = IntKey(rootRow, FormValueKeys.Version, "root"),
-                Fields = rootFields, Original = rootRow[FormValueKeys.Original] is JsonObject ? originals : null,
+                Entity = root.Name, Id = rowId, Version = rootVersion,
+                Fields = rootFields, Original = rootSnap is not null ? originals : null,
             });
         }
 
@@ -410,12 +423,13 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
                         continue;
                     }
                     var originals = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-                    var fields = Fields(part.Name, row, old, manyPart, index, false, originals);
+                    var snap = Snapshot(entity.Name, id, version);
+                    var fields = Fields(part.Name, row, old, manyPart, index, false, originals, snap);
                     if (fields.Count > 0)
                         changes.Add(new RowChange
                         {
                             Entity = entity.Name, Id = id, Version = version, Fields = fields,
-                            Original = row[FormValueKeys.Original] is JsonObject ? originals : null,
+                            Original = snap is not null ? originals : null,
                         });
                 }
                 else
@@ -553,4 +567,38 @@ public sealed class FormEngine(SecureDataSource data, ViewEngine views, FormVali
 public sealed class FormRefusedException(IReadOnlyList<string> reasons) : Exception(string.Join("; ", reasons))
 {
     public IReadOnlyList<string> Reasons { get; } = reasons;
+}
+
+/// <summary>
+/// What each user was shown of a row at a given version, kept by the server since the user's load (bounded, oldest
+/// dropped). It is the base of the field-level merge: a stale submit is merged only against what the server itself
+/// showed, so a client cannot claim it saw a value it never loaded. Fields loaded by several forms are united.
+/// </summary>
+internal sealed class VersionSnapshots(int capacity = 20_000)
+{
+    private readonly Lock _lock = new();
+    private readonly Dictionary<(int User, string Entity, int Id, int Version), JsonObject> _rows = [];
+    private readonly Queue<(int, string, int, int)> _order = new();
+
+    public void Put(int user, string entity, int id, int version, JsonObject row)
+    {
+        var key = (user, entity, id, version);
+        lock (_lock)
+        {
+            if (!_rows.TryGetValue(key, out var snap))
+            {
+                snap = new JsonObject();
+                _rows[key] = snap;
+                _order.Enqueue(key);
+                while (_order.Count > capacity && _order.TryDequeue(out var old)) _rows.Remove(old);
+            }
+            foreach (var (field, value) in row)
+                if (!field.StartsWith('_')) snap[field] = value?.DeepClone();
+        }
+    }
+
+    public JsonObject? Get(int user, string entity, int id, int version)
+    {
+        lock (_lock) return _rows.TryGetValue((user, entity, id, version), out var s) ? (JsonObject)s.DeepClone() : null;
+    }
 }

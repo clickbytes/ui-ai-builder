@@ -121,15 +121,52 @@ public static class ExprRules
 
     public static string FormatDate(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    /// <summary>Invariant number text: integers below 1e15 without decimals, others by shortest round-trip (outside 1e-4..1e15 the exponent notation of .NET and JS differs; do not rely on it).</summary>
+    /// <summary>
+    /// Number text exactly as JavaScript's Number.prototype.toString: the shortest round-trip digits (the same in .NET
+    /// and JS), laid out by the ECMAScript rules (fixed notation for 1e-7 &lt; |d| &lt; 1e21, else "1.5e+21" / "1e-7").
+    /// </summary>
     public static string FormatNumber(double d)
     {
-        if (d == Math.Floor(d) && Math.Abs(d) < 1e15) return ((long)d).ToString(CultureInfo.InvariantCulture);
-        return d.ToString("R", CultureInfo.InvariantCulture);
+        if (d == 0) return "0";
+        var r = Math.Abs(d).ToString("R", CultureInfo.InvariantCulture); // e.g. "123.45", "1E-06", "1.2345678901234568E+20"
+        var e = r.IndexOfAny(['E', 'e']);
+        var exp = e < 0 ? 0 : int.Parse(r[(e + 1)..], CultureInfo.InvariantCulture);
+        var mant = e < 0 ? r : r[..e];
+        var dot = mant.IndexOf('.');
+        var raw = dot < 0 ? mant : mant.Remove(dot, 1);
+        var lead = raw.Length - raw.TrimStart('0').Length;
+        // value = 0.d1d2…dk × 10^n
+        var n = (dot < 0 ? mant.Length : dot) - lead + exp;
+        var digits = raw.TrimStart('0').TrimEnd('0');
+        if (digits.Length == 0) return "0";
+        var k = digits.Length;
+        string text;
+        if (k <= n && n <= 21) text = digits + new string('0', n - k);
+        else if (0 < n && n <= 21) text = digits[..n] + "." + digits[n..];
+        else if (-6 < n && n <= 0) text = "0." + new string('0', -n) + digits;
+        else
+        {
+            var e10 = n - 1;
+            text = digits[..1] + (k > 1 ? "." + digits[1..] : "") + "e" + (e10 >= 0 ? "+" : "-") + Math.Abs(e10).ToString(CultureInfo.InvariantCulture);
+        }
+        return d < 0 ? "-" + text : text;
     }
 
-    /// <summary>Per-character simple case mapping (so "ß" stays "ß" like in JS-with-guard), invariant culture.</summary>
-    public static string Upper(string s) => s.ToUpperInvariant();
+    /// <summary>
+    /// Case mapping identical in C# and JS: only characters up to U+024F (Latin, Polish letters included) change, by
+    /// simple one-to-one mapping, except "ı" and "ƛ" where .NET and JS disagree; everything else is kept as is.
+    /// </summary>
+    public static string Upper(string s) => MapCase(s, char.ToUpperInvariant);
 
-    public static string Lower(string s) => s.ToLowerInvariant();
+    public static string Lower(string s) => MapCase(s, char.ToLowerInvariant);
+
+    private static string MapCase(string s, Func<char, char> map) =>
+        string.Create(s.Length, s, (span, src) =>
+        {
+            for (var i = 0; i < src.Length; i++)
+            {
+                var c = src[i];
+                span[i] = c <= '\u024F' && c != '\u0131' && c != '\u019B' ? map(c) : c;
+            }
+        });
 }

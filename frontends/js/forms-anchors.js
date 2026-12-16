@@ -104,6 +104,12 @@ function syncMenu() {
   }
 }
 
+// A form was added (from the wand's draft or the popup): the menu forms are fetched again.
+window.addEventListener('forms:changed', () => {
+  menuKey = null;
+  loadMenuForms();
+});
+
 const menuWatch = menuEl();
 if (menuWatch) {
   new MutationObserver(() => {

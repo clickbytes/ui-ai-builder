@@ -23,11 +23,10 @@
 // Server strings only ever enter the DOM as text (h() uses textContent).
 import { api, h, friendlyError, toast, session, ApiError } from './core.js';
 import { t, getLang } from './i18n.js';
+import { openFormDialog } from './forms-dialog.js';
 
 const BUILD_KEY = 'alive.build';
 const WAND = '✨';
-const PROGRESS = ['wand.p1', 'wand.p2', 'wand.p3', 'wand.p4'];
-const PROGRESS_MS = 1500; // rotating progress lines, as in tiles-compose.js
 const ROW_TARGETS = ['screen.row.detail', 'screen.row.action'];
 
 const renderers = { onScreenLoaded: null, anchorDraft: null, onMenuLoaded: null, onSelectionBar: null };
@@ -321,6 +320,96 @@ function installMenu() {
   new MutationObserver(() => { decorateMenu(); probeMenu(); }).observe(menu, { childList: true });
 }
 
+// ---------- copilot calls: cancelable, with a progress box ----------
+
+/**
+ * POST with an AbortController. Same headers and errors as api() in core.js (which takes no signal): the call can be
+ * cancelled, and after a cancel its late answer is never read.
+ */
+function postCancelable(path, body) {
+  const ctl = new AbortController();
+  const promise = (async () => {
+    const headers = { 'X-Lang': getLang(), 'Content-Type': 'application/json' };
+    if (session.login) headers['X-User'] = session.login;
+    let res;
+    try {
+      res = await fetch(path, { method: 'POST', headers, body: JSON.stringify(body), signal: ctl.signal });
+    } catch (e) {
+      if (ctl.signal.aborted) throw e;
+      throw new ApiError(0, { message: t('err.network') });
+    }
+    const text = await res.text();
+    const isJson = (res.headers.get('content-type') || '').includes('json');
+    let data = null;
+    if (text && isJson) {
+      try { data = JSON.parse(text); } catch { data = null; }
+    }
+    if (!res.ok) throw new ApiError(res.status, data || { message: text });
+    return data;
+  })();
+  return { promise, signal: ctl.signal, cancel: () => ctl.abort() };
+}
+
+/** Spinner, the elapsed seconds, a hint after 10 s and a Cancel button. stop() ends the counter. */
+function progressBox(kind, onCancel) {
+  const started = Date.now();
+  const label = h('span', { class: 'wand-elapsed' });
+  const hint = h('div', { class: 'muted wand-slow' }, t('wand.slowHint'));
+  const tick = () => {
+    const s = Math.floor((Date.now() - started) / 1000);
+    label.textContent = t(kind === 'form' ? 'wand.progressForm' : 'wand.progressTile', { s });
+    hint.hidden = s < 10;
+  };
+  tick();
+  const timer = setInterval(tick, 1000);
+  const node = h('div', { class: 'compose-progress wand-progress', role: 'status' },
+    h('div', { class: 'row' },
+      h('span', { class: 'spinner', 'aria-hidden': 'true' }),
+      label,
+      h('button', { type: 'button', class: 'small', onclick: onCancel }, t('common.cancel'))),
+    hint);
+  return { node, stop: () => clearInterval(timer) };
+}
+
+function cancelledNote() {
+  return h('div', { class: 'notice' }, t('wand.cancelled'));
+}
+
+// ---------- form copilot (POST /api/copilot/form) ----------
+
+/** The form choice is offered where the server builds forms: a row ⋯ menu, the banner above a list, the menu. */
+function formCapable(place) {
+  return place.kind === 'banner' || place.kind === 'menu'
+    || (place.kind === 'row' && !!findSlot(place.slots, 'screen.row.action'));
+}
+
+/** The anchor of POST /api/copilot/form: the place and, for a row, the row the user opened. */
+function formAnchorOf(place) {
+  switch (place.kind) {
+    case 'row': return { target: 'screen.row.action', screen: place.screenId, rowId: place.rowId };
+    case 'banner': return { target: 'screen.banner', screen: place.screenId };
+    // The menu has no screen of its own; the server takes the root entity from the screen on show.
+    case 'menu': return { target: 'menu', screen: shownScreen()?.screenId ?? null, section: place.section };
+    default: return { target: 'board', screen: null };
+  }
+}
+
+function formSuggestionKeys(place) {
+  switch (place.kind) {
+    case 'row': return ['wand.fsRow1', 'wand.fsRow2'];
+    case 'banner': return ['wand.fsBanner1', 'wand.fsBanner2'];
+    default: return ['wand.fsMenu1', 'wand.fsMenu2'];
+  }
+}
+
+/** After a form was added: its place is fetched again and repainted (row menu and banner, or the menu forms). */
+function afterFormSaved(meta) {
+  const anchor = meta?.anchor ?? {};
+  if (anchor.target === 'menu') reloadMenu();
+  else if (anchor.screen) reloadAnchors(anchor.screen);
+  window.dispatchEvent(new Event('forms:changed'));
+}
+
 // ---------- the wand dialog ----------
 
 const pickRowTarget = (place) => (place.kind === 'row'
@@ -370,6 +459,10 @@ function anchorOf(place, rowTarget) {
 }
 
 function errorBox(e) {
+  // 403, 404 and 409 carry the server's sentence (a place that refuses, a full place, a missing screen).
+  if (e instanceof ApiError && [403, 404, 409].includes(e.status) && e.body?.message) {
+    return h('div', { class: 'notice error' }, String(e.body.message));
+  }
   if (e instanceof ApiError && e.status === 422 && e.reasons.length) {
     return h('div', { class: 'reasons' },
       h('div', { class: 'reasons-title' }, t('wand.reasonsTitle')),
@@ -383,15 +476,16 @@ function errorBox(e) {
 }
 
 function openWandDialog(place) {
-  const state = { place, rowTarget: pickRowTarget(place), busy: false };
+  const state = { place, rowTarget: pickRowTarget(place), kind: 'tile', busy: false }; // kind: tile | form
 
   const textarea = h('textarea', { rows: 3, maxlength: '500', placeholder: t('wand.placeholder') });
   const ctxBox = h('div', { class: 'wand-ctx' });
+  const kindBox = h('div', { class: 'wand-choice wand-kind' });
   const choiceBox = h('div', { class: 'wand-choice' });
   const suggBox = h('div', { class: 'wand-sugg' });
   const button = h('button', { class: 'primary', type: 'button' }, t('wand.build'));
   const closeBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('common.close'), title: t('common.close') }, '✕');
-  const form = h('div', { class: 'wand-form' }, choiceBox, suggBox, textarea, h('div', { class: 'row' }, button));
+  const form = h('div', { class: 'wand-form' }, kindBox, choiceBox, suggBox, textarea, h('div', { class: 'row' }, button));
   const out = h('div', { class: 'wand-out' });
   const dlg = h('dialog', { class: 'wand-dialog' },
     h('div', { class: 'dlg-inner' },
@@ -408,7 +502,25 @@ function openWandDialog(place) {
   function setPlace(next) {
     state.place = next;
     state.rowTarget = pickRowTarget(next);
+    if (!formCapable(next)) state.kind = 'tile';
     renderAll();
+  }
+
+  function labelFor() {
+    return state.kind === 'form' && formCapable(state.place) ? t('wand.buildForm') : t('wand.build');
+  }
+
+  function renderKind() {
+    if (!formCapable(state.place)) { kindBox.replaceChildren(); return; }
+    const option = (kind, label) => h('button', {
+      type: 'button',
+      'aria-pressed': String(state.kind === kind),
+      onclick: () => { state.kind = kind; renderAll(); },
+    }, label);
+    kindBox.replaceChildren(
+      h('span', { class: 'muted' }, t('wand.kindLabel')),
+      option('tile', t('wand.kindTile')),
+      option('form', t('wand.kindForm')));
   }
 
   function renderCtx() {
@@ -428,7 +540,8 @@ function openWandDialog(place) {
     const place = state.place;
     const both = place.kind === 'row'
       && findSlot(place.slots, 'screen.row.detail') && findSlot(place.slots, 'screen.row.action');
-    if (!both) { choiceBox.replaceChildren(); return; }
+    // A form always goes to the row menu, so the panel-or-action choice is for tiles only.
+    if (!both || state.kind === 'form') { choiceBox.replaceChildren(); return; }
     const option = (target, label) => h('button', {
       type: 'button',
       'aria-pressed': String(state.rowTarget === target),
@@ -441,6 +554,16 @@ function openWandDialog(place) {
   }
 
   function renderSuggestions() {
+    if (state.kind === 'form' && formCapable(state.place)) {
+      const forms = formSuggestionKeys(state.place).map((k) => t(k));
+      suggBox.replaceChildren(
+        h('div', { class: 'muted' }, t('wand.suggestions')),
+        h('div', { class: 'row chips' }, forms.map((s) => h('button', {
+          type: 'button', class: 'chip',
+          onclick: () => { textarea.value = s; textarea.focus(); },
+        }, s))));
+      return;
+    }
     const slot = currentSlot(state.place, state.rowTarget);
     const list = (Array.isArray(slot?.suggestions) ? slot.suggestions : []).filter((s) => typeof s === 'string');
     if (!list.length) { suggBox.replaceChildren(); return; }
@@ -454,8 +577,10 @@ function openWandDialog(place) {
 
   function renderAll() {
     renderCtx();
+    renderKind();
     renderChoice();
     renderSuggestions();
+    if (!state.busy) button.textContent = labelFor();
   }
 
   function setBusy(on) {
@@ -463,7 +588,8 @@ function openWandDialog(place) {
     button.disabled = on;
     textarea.disabled = on;
     closeBtn.disabled = on;
-    button.textContent = on ? t('wand.building') : t('wand.build');
+    for (const b of kindBox.querySelectorAll('button')) b.disabled = on;
+    button.textContent = on ? t('wand.building') : labelFor();
   }
 
   /** No renderer registered for drafts: the draft summary with Add (save) and Discard (delete) in the dialog. */
@@ -495,6 +621,23 @@ function openWandDialog(place) {
       h('div', { class: 'row' }, add, discard)));
   }
 
+  /** One copilot call with the progress box and Cancel. Resolves to {value}, {failure} or {cancelled}. */
+  async function runBuild(kind, path, body) {
+    const call = postCancelable(path, body);
+    const prog = progressBox(kind, () => call.cancel());
+    out.replaceChildren(prog.node);
+    setBusy(true);
+    try {
+      return { value: await call.promise };
+    } catch (e) {
+      // A cancelled call is dropped: its late answer is never read.
+      return call.signal.aborted ? { cancelled: true } : { failure: e };
+    } finally {
+      prog.stop();
+      setBusy(false);
+    }
+  }
+
   async function build() {
     if (state.busy) return;
     const intent = textarea.value.trim();
@@ -502,27 +645,12 @@ function openWandDialog(place) {
       out.replaceChildren(h('div', { class: 'notice' }, t('compose.empty')));
       return;
     }
+    if (state.kind === 'form' && formCapable(state.place)) return buildForm(intent);
     const anchor = anchorOf(state.place, state.rowTarget);
-    const label = h('span', {}, t(PROGRESS[0]));
-    let step = 0;
-    const timer = setInterval(() => {
-      step = (step + 1) % PROGRESS.length;
-      label.textContent = t(PROGRESS[step]);
-    }, PROGRESS_MS);
-    out.replaceChildren(h('div', { class: 'compose-progress', role: 'status' },
-      h('span', { class: 'spinner', 'aria-hidden': 'true' }), label));
-    setBusy(true);
-    let resp = null;
-    let failure = null;
-    try {
-      resp = await api('POST', '/api/copilot/anchor', { intent, anchor });
-    } catch (e) {
-      failure = e;
-    } finally {
-      clearInterval(timer);
-      setBusy(false);
-    }
-    if (failure) { out.replaceChildren(errorBox(failure)); return; }
+    const r = await runBuild('tile', '/api/copilot/anchor', { intent, anchor });
+    if (r.cancelled) { out.replaceChildren(cancelledNote()); return; }
+    if (r.failure) { out.replaceChildren(errorBox(r.failure)); return; }
+    const resp = r.value;
     out.replaceChildren();
     if (renderers.anchorDraft) {
       try {
@@ -536,6 +664,52 @@ function openWandDialog(place) {
       }
     }
     showDraft(resp);
+  }
+
+  /** A form: the draft opens in the form dialog (its preview); without a preview the dialog shows the summary. */
+  async function buildForm(intent) {
+    const r = await runBuild('form', '/api/copilot/form', { intent, anchor: formAnchorOf(state.place) });
+    if (r.cancelled) { out.replaceChildren(cancelledNote()); return; }
+    if (r.failure) { out.replaceChildren(errorBox(r.failure)); return; }
+    const resp = r.value;
+    out.replaceChildren();
+    if (resp?.preview) {
+      dlg.close();
+      openFormDialog({
+        id: resp.form.id, draft: resp.preview, notes: resp.notes, onSaved: () => afterFormSaved(resp.form),
+      });
+      return;
+    }
+    showFormSummary(resp);
+  }
+
+  function showFormSummary(resp) {
+    const meta = resp?.form ?? {};
+    const add = h('button', { class: 'primary', type: 'button', onclick: async () => {
+      try {
+        await api('POST', `/api/forms/${Number(meta.id)}/save`, {});
+        toast(t('wand.added'));
+        dlg.close();
+        afterFormSaved(meta);
+      } catch (e) { toast(friendlyError(e), true); }
+    } }, t('wand.add'));
+    const discard = h('button', { class: 'danger', type: 'button', onclick: async () => {
+      try {
+        await api('DELETE', `/api/forms/${Number(meta.id)}`);
+        toast(t('wand.discarded'));
+        form.hidden = false;
+        out.replaceChildren();
+        textarea.focus();
+      } catch (e) { toast(friendlyError(e), true); }
+    } }, t('wand.discard'));
+    form.hidden = true;
+    out.replaceChildren(h('div', { class: 'wand-draft' },
+      h('div', { class: 'notice ok' }, t('wand.draftReady')),
+      h('div', { class: 'wand-draft-title' },
+        h('strong', {}, String(meta.title ?? '')),
+        h('span', { class: 'badge' }, t('board.draft'))),
+      h('div', { class: 'muted' }, t('wand.draftNotice')),
+      h('div', { class: 'row' }, add, discard)));
   }
 
   closeBtn.addEventListener('click', () => dlg.close());

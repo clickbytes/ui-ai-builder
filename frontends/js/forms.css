@@ -104,3 +104,13 @@
 .fm-form-btn { display: inline-flex; align-items: center; gap: 2px; }
 .fm-form-btn .fm-pop-icon { margin-right: 4px; }
 button.fm-pop-item { display: flex; align-items: center; }
+
+/* wand: copilot progress (spinner, elapsed seconds, hint after 10 s, Cancel), the Tile / Form switch, the draft chip */
+.wand-progress { display: grid; gap: 6px; }
+.wand-progress .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wand-progress .spinner { flex: none; }
+.wand-slow { font-size: 13px; margin: 0; }
+.wand-slow[hidden] { display: none; }
+.wand-kind { margin-bottom: 6px; }
+.fm-draft-chip { margin-left: 8px; vertical-align: middle; }
+.fm-paste .spinner { display: inline-block; vertical-align: -3px; margin-right: 4px; }
