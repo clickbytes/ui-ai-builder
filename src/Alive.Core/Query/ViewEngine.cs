@@ -124,7 +124,12 @@ public sealed class ViewEngine(SecureDataSource data, TimeProvider clock)
                 };
             case FieldType.Number:
                 var target = Nullable.GetUnderlyingType(column.Type) ?? column.Type;
-                var number = SpecValidator.IsMe(f.Value) ? q.Context.EmployeeId : f.Value.GetDecimal();
+                var number = SpecValidator.UserToken(f.Value) switch
+                {
+                    "$me" => q.Context.EmployeeId,
+                    "$myDepartment" => q.Context.DepartmentId,
+                    _ => f.Value.GetDecimal(),
+                };
                 return Compare(f.Op, column, Constant(Convert.ChangeType(number, target), column.Type));
             case FieldType.Date:
                 DateValue.TryParse(f.Value, out var d);

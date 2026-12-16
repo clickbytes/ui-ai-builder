@@ -69,3 +69,9 @@ The `actions` of a screen say which forms to offer. Row-level rights are checked
 | `decideAbsence` | `POST /api/absences/{id}/decision` | `{approve: true\|false}` (per row; rows with status `requested`) |
 | `createCustomer` | `POST /api/customers` | `{name, city, industry}` |
 | `changeDealStage` | `POST /api/deals/{id}/stage` | `{stage}`; stage from the catalog values of `deals.stage` |
+
+## Copilot answers
+
+`POST /api/copilot` returns 422 both when the validator refuses the spec and when the copilot itself
+refuses (for example a filter on a field masked for the role); in both cases `reasons` holds the
+explanation. 502 means the copilot could not be reached or gave no usable plan.

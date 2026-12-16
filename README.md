@@ -9,19 +9,34 @@ and [docs/API.md](docs/API.md) for the HTTP API.
 
 ## Run
 
-Requirements: .NET 10 SDK.
+Requirements: .NET 10 SDK; for the default copilot, the `opencode` CLI on `PATH`.
 
-```bash
-dotnet run --project src/Alive.Launcher
-# or non-interactively:
-dotnet run --project src/Alive.Launcher -- --frontend js --planner rules --urls http://localhost:5080
+```
+run                         # Windows (cmd or PowerShell): build and start with alive.json
+./run.sh                    # bash
+run -Planner rules          # override a setting (PowerShell-style options)
+./run.sh --planner rules    # the same in bash
+run test                    # test suite;  run build: build only;  run help
 ```
 
-The launcher asks for the frontend (JavaScript now, Blazor later) and the copilot:
+`run` builds the launcher and starts it with `alive.json`, the configuration in this folder.
+Command-line options override it; settings left `null` are asked at startup.
 
-- `rules`: deterministic keyword planner, offline (for demos and tests);
-- `claude`: Claude with structured output. Sign in with `ant auth login` or set `ANTHROPIC_API_KEY`.
-  Model: `--model <id>` or `ALIVE_MODEL`, default `claude-opus-5-5`.
+| Setting | Option | Values |
+|---|---|---|
+| `frontend` | `-Frontend` / `--frontend` | `js` (Blazor later) |
+| `planner` | `-Planner` / `--planner` | `opencode` (local CLI, default), `rules` (offline keywords), `claude` (Claude API) |
+| `openCode.models` | `-Model` / `--model id[,id]` | tried in order until one answers with a plan |
+| `openCode.path` | | path to `opencode.exe` or the npm `opencode.cmd` shim; default: found on `PATH` |
+| `openCode.timeoutSeconds` | | per model, default 120 |
+| `claude.model` | `-Model` with `-Planner claude` | default `claude-opus-5-5`; needs `ant auth login` or `ANTHROPIC_API_KEY` |
+| `urls` | `-Urls` / `--urls` | default `http://localhost:5080` |
+| `viewsFile` | `-Views` / `--views` | where user views persist, relative to the config file |
+| | `-Config` / `--config` | another configuration file |
+
+The opencode copilot runs `opencode run -m <model> <prompt>` in an empty temporary folder, with the
+user's catalog slice and the plan's JSON Schema in the prompt; the `.cmd` shim is resolved to
+`opencode.exe` so the prompt never passes through cmd.exe quoting.
 
 Open http://localhost:5080, pick a user, and try:
 
@@ -34,7 +49,7 @@ Open http://localhost:5080, pick a user, and try:
 | Ewa (sales) | moje szanse sprzedaży | only her deals |
 
 Save a draft with **Zapisz w menu**; it appears under "Moje widoki" for that user only.
-User views persist in `data/views.json` next to the executable.
+User views persist in `data/views.json` (see `viewsFile`).
 
 ## Test
 
@@ -42,7 +57,7 @@ User views persist in `data/views.json` next to the executable.
 dotnet test
 ```
 
-42 scenarios: the same sentence for different roles, refusals with reasons, malicious specs,
+52 scenarios: the same sentence for different roles, refusals with reasons, malicious specs,
 validator bypass, row scope, masked values, ACL changes, normal operations (leave requests,
 approvals, deal stages, customers) and the HTTP lifecycle of a view.
 
@@ -51,9 +66,10 @@ approvals, deal stages, customers) and the HTTP lifecycle of a view.
 ```
 src/Alive.Core       schema, ACL, spec, validator, engine (expression trees), secure data layer, view store, catalog slice
 src/Alive.Crm        the micro-CRM: entities, seed, in-memory "DbContext", acl.json, built-in screens, commands, rule planner
-src/Alive.Copilot    Claude planner (structured output)
+src/Alive.Copilot    LLM planners: opencode (local CLI) and Claude (structured output), shared prompt
 src/Alive.Server     ASP.NET Core minimal API, static frontend hosting
-src/Alive.Launcher   entry point: choose frontend and copilot
+src/Alive.Launcher   entry point: reads alive.json, options override, asks for the rest
+alive.json, run*     launcher configuration and scripts
 frontends/js         vanilla JavaScript frontend (no build, no CDN)
 tests/Alive.Tests    xUnit scenarios
 ```

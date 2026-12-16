@@ -265,6 +265,7 @@ public static class AliveServer
             AccessDeniedException a => (403, new { error = "forbidden", message = a.Message }),
             NotFoundException n => (404, new { error = "not_found", message = n.Message }),
             BusinessRuleException b => (409, new { error = "rule", message = b.Message }),
+            PlannerRefusedException r => (422, new { error = "rejected", reasons = new[] { r.Message } }),
             PlannerException p => (502, new { error = "planner", message = p.Message }),
             BadHttpRequestException b => (400, new { error = "bad_request", message = b.Message }),
             JsonException j => (400, new { error = "bad_request", message = j.Message }),

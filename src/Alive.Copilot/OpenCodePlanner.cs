@@ -1,0 +1,155 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Alive.Core.Access;
+using Alive.Core.Planning;
+
+namespace Alive.Copilot;
+
+/// <summary>
+/// The copilot through a local <c>opencode</c> CLI (<c>opencode run -m &lt;model&gt; &lt;prompt&gt;</c>).
+/// The model gets everything in the prompt and runs in an empty directory, so it has nothing to
+/// browse. It answers with a plan as JSON; the first model of the list whose answer parses wins.
+/// As with every planner, the result is untrusted and goes through the validator.
+/// </summary>
+public sealed partial class OpenCodePlanner : IViewPlanner
+{
+    public static readonly string[] DefaultModels =
+        ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/mimo-v2.6-flash-free"];
+
+    private readonly string _exe;
+    private readonly IReadOnlyList<string> _models;
+    private readonly TimeSpan _timeout;
+
+    public OpenCodePlanner(string? path = null, IReadOnlyList<string>? models = null, TimeSpan? timeout = null)
+    {
+        _exe = ResolveExecutable(path) ?? throw new PlannerException("opencode nie został znaleziony (PATH albo ustawienie opencode.path)");
+        _models = models is { Count: > 0 } ? models : DefaultModels;
+        _timeout = timeout ?? TimeSpan.FromSeconds(120);
+    }
+
+    public string Name => $"opencode:{_models[0]}";
+
+    public async Task<JsonElement> PlanAsync(string intent, UserContext ctx, CatalogView catalog, CancellationToken ct = default)
+    {
+        var prompt = Prompt(intent, catalog);
+        var errors = new List<string>();
+        var empty = Directory.CreateTempSubdirectory("alive-opencode-");
+        try
+        {
+            foreach (var model in _models)
+            {
+                string output;
+                try { output = await RunAsync(model, prompt, empty.FullName, ct); }
+                catch (TimeoutException) { errors.Add($"{model}: przekroczony czas"); continue; }
+                catch (Exception e) when (e is not OperationCanceledException) { errors.Add($"{model}: {e.Message}"); continue; }
+
+                if (TryParsePlan(output, out var plan)) return ClaudePlanner.PlanToSpec(plan!);
+                errors.Add($"{model}: odpowiedź bez poprawnego JSON ({Tail(output)})");
+            }
+        }
+        finally
+        {
+            try { empty.Delete(recursive: true); } catch (IOException) { }
+        }
+        throw new PlannerException("żaden model nie odpowiedział: " + string.Join(" | ", errors));
+    }
+
+    public static string Prompt(string intent, CatalogView catalog) => $"""
+        {PlanPrompt.System(catalog)}
+
+        Answer with ONLY one JSON object (no prose, no code fence) that matches this JSON Schema:
+        {catalog.JsonSchema().ToJsonString()}
+
+        User request (Polish): {intent}
+        """;
+
+    private async Task<string> RunAsync(string model, string prompt, string cwd, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo(_exe)
+        {
+            WorkingDirectory = cwd,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        // ArgumentList quotes each argument for CreateProcess; no cmd.exe parses the prompt.
+        foreach (var a in new[] { "run", "-m", model, prompt }) psi.ArgumentList.Add(a);
+
+        using var process = Process.Start(psi) ?? throw new PlannerException("nie udało się uruchomić opencode");
+        process.StandardInput.Close();
+        var stdout = process.StandardOutput.ReadToEndAsync(ct);
+        var stderr = process.StandardError.ReadToEndAsync(ct);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(_timeout);
+        try { await process.WaitForExitAsync(timeout.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException();
+        }
+        var output = Ansi().Replace(await stdout, "");
+        if (process.ExitCode != 0 && !output.Contains('{'))
+            throw new PlannerException($"kod wyjścia {process.ExitCode}: {Tail(Ansi().Replace(await stderr, ""))}");
+        return output;
+    }
+
+    /// <summary>The JSON object in the answer: inside a code fence, or from the first '{' to the last '}'.</summary>
+    public static bool TryParsePlan(string output, out JsonObject? plan)
+    {
+        plan = null;
+        var fence = Fence().Match(output);
+        var raw = fence.Success ? fence.Groups[1].Value
+            : output.IndexOf('{') is var start and >= 0 && output.LastIndexOf('}') is var end && end > start ? output[start..(end + 1)]
+            : null;
+        if (raw is null) return false;
+        try { plan = JsonNode.Parse(raw) as JsonObject; }
+        catch (JsonException) { return false; }
+        return plan is not null && plan.ContainsKey("entity");
+    }
+
+    /// <summary>
+    /// Finds the opencode executable. An npm shim (<c>opencode.cmd</c>) is resolved to the
+    /// <c>opencode.exe</c> it starts, so the prompt never passes through cmd.exe quoting.
+    /// </summary>
+    public static string? ResolveExecutable(string? configured)
+    {
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(configured)) candidates.Add(Environment.ExpandEnvironmentVariables(configured));
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            foreach (var name in new[] { "opencode.exe", "opencode.cmd", "opencode" })
+                candidates.Add(Path.Combine(dir.Trim('"'), name));
+
+        foreach (var c in candidates)
+        {
+            if (!File.Exists(c)) continue;
+            if (c.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
+            {
+                var exe = Path.Combine(Path.GetDirectoryName(c)!, "node_modules", "@opencode", "cli", "bin", "opencode.exe");
+                if (File.Exists(exe)) return exe;
+                continue;
+            }
+            if (OperatingSystem.IsWindows() && !c.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+            return c;
+        }
+        return null;
+    }
+
+    private static string Tail(string s)
+    {
+        s = s.Trim();
+        return s.Length > 160 ? "…" + s[^160..] : s;
+    }
+
+    [GeneratedRegex(@"\x1b\[[0-9;]*m")]
+    private static partial Regex Ansi();
+
+    [GeneratedRegex(@"```(?:json)?\s*(\{.*\})\s*```", RegexOptions.Singleline)]
+    private static partial Regex Fence();
+}

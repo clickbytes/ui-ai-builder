@@ -146,7 +146,7 @@ public sealed partial class SpecValidator(DataSchema schema, AccessPolicy acl)
                 break;
             case FieldType.Number:
                 if (f.Op is not ("eq" or "gt" or "gte" or "lt" or "lte")) reasons.Add(BadOp(label, f.Op, "eq, gt, gte, lt, lte"));
-                else if (f.Value.ValueKind != JsonValueKind.Number && !IsMe(f.Value)) reasons.Add($"'{label}': wartość musi być liczbą (albo \"$me\" dla identyfikatora pracownika)");
+                else if (f.Value.ValueKind != JsonValueKind.Number && UserToken(f.Value) is null) reasons.Add($"'{label}': wartość musi być liczbą (albo \"$me\", \"$myDepartment\")");
                 break;
             case FieldType.Date:
                 if (f.Op is not ("eq" or "gte" or "lte")) reasons.Add(BadOp(label, f.Op, "eq, gte, lte"));
@@ -184,8 +184,12 @@ public sealed partial class SpecValidator(DataSchema schema, AccessPolicy acl)
 
     private string RoleLabel(UserContext ctx) => acl.Role(ctx.Role)?.Label ?? ctx.Role;
 
-    /// <summary><c>"$me"</c>: the current user's employee id, allowed for number fields.</summary>
-    public static bool IsMe(JsonElement e) => e.ValueKind == JsonValueKind.String && e.GetString() == "$me";
+    /// <summary>
+    /// Number tokens bound to the user: <c>"$me"</c> (employee id) and <c>"$myDepartment"</c> (department id).
+    /// Returns the token or null.
+    /// </summary>
+    public static string? UserToken(JsonElement e) =>
+        e.ValueKind == JsonValueKind.String && e.GetString() is "$me" or "$myDepartment" ? e.GetString() : null;
 
     private static bool IsString(JsonElement e, int max) =>
         e.ValueKind == JsonValueKind.String && e.GetString()!.Length <= max;

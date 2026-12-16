@@ -61,8 +61,13 @@ sentence ─► copilot (untrusted) ─► spec (JSON) ─► validator ─► e
 5. **The copilot uses structured output** (`output_config.format` with a JSON Schema built from the
    catalog slice), not forced tool use, which current models reject. The plan is flat (filter values
    as JSON text) and converted to a spec; the conversion checks nothing, the validator does.
-6. **Default model `claude-opus-5-5` at low effort, with server-side refusal fallback on.** Override with
-   `--model` or `ALIVE_MODEL`.
+6. **The default copilot is local: the `opencode` CLI** with free models tried in order (user's decision,
+   2026-12-16). The Claude API planner stays as an option (`claude-opus-5-5`, low effort, refusal fallback on).
+   Both share one prompt (`PlanPrompt`) and one plan format.
+7. **A planner may refuse, and its refusal is an answer**, not a failure: the plan's `refusal` field becomes a
+   422 with the model's explanation, like a validator refusal. Only an unreachable or unparseable model is a 502.
+8. **User-bound tokens** in specs: `$me` (employee id) and `$myDepartment` (department id), so "my views" and
+   "my department" need no ids from the user and stay correct for whoever runs the view.
 
 ## Findings so far
 
@@ -81,8 +86,11 @@ sentence ─► copilot (untrusted) ─► spec (JSON) ─► validator ─► e
   until X". This is a policy question for HR, not only a code question.
 - **Authentication is simulated** (`X-User` header). A real deployment needs real sign-in and the
   user context must come only from it.
-- **The copilot is not yet measured.** The rule-based planner is a keyword stub; the Claude planner is
-  written and compiles but has not been run here (no credentials in this environment).
+- **The copilot is not yet measured.** First live runs through opencode (`deepseek-v4.1-flash-free`,
+  3–8 s per answer): HR leave view correct; the manager's masked-type request refused by the model itself with
+  an explanation and an offer; "my department today" correct with `$myDepartment`; a sales summary over 40k
+  by stage correct; an employee asking for everyone's payslips got only her own (row scope). Five sentences
+  are not a measurement; a test set is the next step. The Claude API planner has not been run here.
 - **ACL changes do not migrate views.** A saved view is re-validated on every run and refused if the
   ACL no longer allows it; nothing rewrites it.
 - **Write views.** Live views are read-only; actions come only from built-in screens.

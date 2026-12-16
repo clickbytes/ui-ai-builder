@@ -1,52 +1,112 @@
 ﻿using System.Text.Json;
+using System.Text.Json.Serialization;
 using Alive.Core.Planning;
 using Alive.Copilot;
 using Alive.Crm.App;
 using Alive.Server;
 using Anthropic;
 
-// Launcher: picks the frontend (and the planner) and starts the application.
-//   Alive.Launcher [--frontend js|blazor] [--planner rules|claude] [--model <id>] [--urls http://localhost:5080]
+// Launcher: reads alive.json (or --config), lets command-line options override it, asks for
+// anything still unset, and starts the application.
+//   Alive [--config alive.json] [--frontend js|blazor] [--planner rules|opencode|claude]
+//         [--model <id>[,<id>...]] [--urls http://localhost:5080] [--views data/views.json]
 
-var argsMap = ParseArgs(args);
-var frontendsDir = Path.Combine(AppContext.BaseDirectory, "frontends");
-var frontends = DiscoverFrontends(frontendsDir);
+var cli = ParseArgs(args);
+if (cli.ContainsKey("help")) { PrintHelp(); return 0; }
 
-var frontend = argsMap.GetValueOrDefault("frontend") ?? Choose(
-    "Wybierz frontend:",
-    frontends.Select(f => (f.Name, f.Ready ? f.Label : $"{f.Label} (jeszcze niedostępny)")).ToList());
-var chosen = frontends.FirstOrDefault(f => f.Name == frontend);
-if (chosen is null) { Console.Error.WriteLine($"Nieznany frontend '{frontend}'."); return 1; }
-if (!chosen.Ready) { Console.Error.WriteLine($"Frontend '{chosen.Label}' nie jest jeszcze gotowy."); return 1; }
+var configPath = cli.GetValueOrDefault("config") ?? FindConfig();
+var config = configPath is null ? new LauncherConfig() : LoadConfig(configPath);
+var baseDir = configPath is null ? Environment.CurrentDirectory : Path.GetDirectoryName(Path.GetFullPath(configPath))!;
 
-var plannerName = argsMap.GetValueOrDefault("planner")
-    ?? (Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY") is { Length: > 0 } ? "claude" : null)
-    ?? Choose("Wybierz copilota:", [("rules", "regułowy (offline, słowa kluczowe)"), ("claude", "Claude (wymaga ANTHROPIC_API_KEY albo `ant auth login`)")]);
-IViewPlanner planner = plannerName switch
+var frontends = DiscoverFrontends(Path.Combine(AppContext.BaseDirectory, "frontends"));
+var frontendName = cli.GetValueOrDefault("frontend") ?? config.Frontend ?? Choose(
+    "Wybierz frontend:", frontends.Select(f => (f.Name, f.Ready ? f.Label : $"{f.Label} (jeszcze niedostępny)")).ToList());
+var frontend = frontends.FirstOrDefault(f => f.Name == frontendName);
+if (frontend is null) return Fail($"Nieznany frontend '{frontendName}' (dostępne: {string.Join(", ", frontends.Select(f => f.Name))}).");
+if (!frontend.Ready) return Fail($"Frontend '{frontend.Label}' nie jest jeszcze gotowy.");
+
+var plannerName = cli.GetValueOrDefault("planner") ?? config.Planner ?? Choose("Wybierz copilota:",
+[
+    ("opencode", "opencode (lokalny CLI, modele z alive.json)"),
+    ("rules", "regułowy (offline, słowa kluczowe)"),
+    ("claude", "Claude API (ANTHROPIC_API_KEY albo `ant auth login`)"),
+]);
+var modelsOverride = cli.GetValueOrDefault("model")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+IViewPlanner planner;
+try
 {
-    "claude" => new ClaudePlanner(new AnthropicClient(), argsMap.GetValueOrDefault("model") ?? Environment.GetEnvironmentVariable("ALIVE_MODEL") ?? ClaudePlanner.DefaultModel),
-    _ => new RuleBasedPlanner(),
-};
+    planner = plannerName switch
+    {
+        "rules" => new RuleBasedPlanner(),
+        "opencode" => new OpenCodePlanner(config.OpenCode.Path, (IReadOnlyList<string>?)modelsOverride ?? config.OpenCode.Models,
+            TimeSpan.FromSeconds(config.OpenCode.TimeoutSeconds)),
+        "claude" => new ClaudePlanner(new AnthropicClient(),
+            modelsOverride?.FirstOrDefault() ?? Environment.GetEnvironmentVariable("ALIVE_MODEL") ?? config.Claude.Model ?? ClaudePlanner.DefaultModel),
+        _ => throw new PlannerException($"nieznany copilot '{plannerName}' (rules, opencode, claude)"),
+    };
+}
+catch (PlannerException e) { return Fail(e.Message); }
 
-var urls = argsMap.GetValueOrDefault("urls") ?? "http://localhost:5080";
+var urls = cli.GetValueOrDefault("urls") ?? config.Urls ?? "http://localhost:5080";
+var views = cli.GetValueOrDefault("views") ?? config.ViewsFile ?? "data/views.json";
+var viewsFile = Path.IsPathRooted(views) ? views : Path.Combine(baseDir, views);
+
 var app = AliveServer.Build(new AliveOptions
 {
-    FrontendPath = chosen.Path,
-    FrontendName = chosen.Name,
+    FrontendPath = frontend.Path,
+    FrontendName = frontend.Name,
     Urls = urls,
     Planner = planner,
-    ViewsFile = Path.Combine(AppContext.BaseDirectory, "data", "views.json"),
+    ViewsFile = viewsFile,
 });
-Console.WriteLine($"Alive micro-CRM: {urls}  (frontend: {chosen.Label}, copilot: {planner.Name})");
+Console.WriteLine($"Alive micro-CRM: {urls}");
+Console.WriteLine($"  frontend: {frontend.Label}   copilot: {planner.Name}   widoki: {viewsFile}");
+if (configPath is not null) Console.WriteLine($"  konfiguracja: {Path.GetFullPath(configPath)}");
 await app.RunAsync();
 return 0;
+
+static int Fail(string message)
+{
+    Console.Error.WriteLine(message);
+    return 1;
+}
 
 static Dictionary<string, string> ParseArgs(string[] args)
 {
     var map = new Dictionary<string, string>();
     for (var i = 0; i < args.Length; i++)
-        if (args[i].StartsWith("--") && i + 1 < args.Length) map[args[i][2..]] = args[++i];
+    {
+        if (!args[i].StartsWith("--")) continue;
+        var key = args[i][2..];
+        var eq = key.IndexOf('=');
+        if (eq > 0) map[key[..eq]] = key[(eq + 1)..];
+        else if (i + 1 < args.Length && !args[i + 1].StartsWith("--")) map[key] = args[++i];
+        else map[key] = "";
+    }
     return map;
+}
+
+static string? FindConfig()
+{
+    foreach (var dir in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
+    {
+        var p = Path.Combine(dir, "alive.json");
+        if (File.Exists(p)) return p;
+    }
+    return null;
+}
+
+static LauncherConfig LoadConfig(string path)
+{
+    var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+    {
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+    };
+    try { return JsonSerializer.Deserialize<LauncherConfig>(File.ReadAllText(path), options) ?? new(); }
+    catch (JsonException e) { throw new InvalidDataException($"{path}: {e.Message}", e); }
 }
 
 static string Choose(string title, IReadOnlyList<(string Value, string Label)> options)
@@ -80,5 +140,35 @@ static List<Frontend> DiscoverFrontends(string dir)
     return list;
 }
 
+static void PrintHelp() => Console.WriteLine("""
+    Alive [--config alive.json] [--frontend js|blazor] [--planner rules|opencode|claude]
+          [--model id[,id...]] [--urls http://localhost:5080] [--views data/views.json]
+    Options override alive.json; anything unset is asked interactively.
+    """);
+
 record FrontendManifest(string Name, string Label, bool Ready);
 record Frontend(string Name, string Label, bool Ready, string Path);
+
+/// <summary>alive.json: defaults for the launcher. Every field is optional.</summary>
+sealed record LauncherConfig
+{
+    public string? Frontend { get; init; }
+    public string? Planner { get; init; }
+    public string? Urls { get; init; }
+    public string? ViewsFile { get; init; }
+    public OpenCodeConfig OpenCode { get; init; } = new();
+    public ClaudeConfig Claude { get; init; } = new();
+    [JsonPropertyName("$comment")] public string? Comment { get; init; }
+}
+
+sealed record OpenCodeConfig
+{
+    public string? Path { get; init; }
+    public List<string> Models { get; init; } = [.. OpenCodePlanner.DefaultModels];
+    public int TimeoutSeconds { get; init; } = 120;
+}
+
+sealed record ClaudeConfig
+{
+    public string? Model { get; init; }
+}

@@ -1,0 +1,19 @@
+{
+  "$comment": "Launcher defaults. Every field is optional; command-line options override them and anything left unset (null) is asked at startup.",
+  "frontend": "js",
+  "planner": "opencode",
+  "urls": "http://localhost:5080",
+  "viewsFile": "data/views.json",
+  "openCode": {
+    "path": null,
+    "models": [
+      "opencode/deepseek-v4.1-flash-free",
+      "opencode/hy4-flash-free",
+      "opencode/mimo-v2.6-flash-free"
+    ],
+    "timeoutSeconds": 120
+  },
+  "claude": {
+    "model": "claude-opus-5-5"
+  }
+}

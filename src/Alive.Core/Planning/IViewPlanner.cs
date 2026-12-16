@@ -15,4 +15,7 @@ public interface IViewPlanner
     Task<JsonElement> PlanAsync(string intent, UserContext ctx, CatalogView catalog, CancellationToken ct = default);
 }
 
-public sealed class PlannerException(string message, Exception? inner = null) : Exception(message, inner);
+public class PlannerException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>The planner itself judged the request impossible for this role and says why (user-facing).</summary>
+public sealed class PlannerRefusedException(string reason) : PlannerException(reason);
