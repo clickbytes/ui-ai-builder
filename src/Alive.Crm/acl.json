@@ -4,7 +4,8 @@
   "roles": [
     {
       "name": "admin", "label": "Administrator",
-      "actions": { "sendEmail": "All", "decideAbsence": "All", "createReminder": "Self" },
+      "actions": { "sendEmail": "All", "decideAbsence": "All", "createReminder": "Self",
+        "lookupPostalCode": "All", "checkDuplicates": "All", "normalizePhone": "All", "notifyOwner": "All" },
       "grants": [
         { "entity": "departments", "read": "All", "create": "All", "update": "All" },
         { "entity": "employees", "read": "All", "create": "All", "update": "All" },
@@ -32,7 +33,8 @@
     },
     {
       "name": "manager", "label": "Kierownik",
-      "actions": { "sendEmail": "Department", "decideAbsence": "Department", "createReminder": "Self" },
+      "actions": { "sendEmail": "Department", "decideAbsence": "Department", "createReminder": "Self",
+        "lookupPostalCode": "All", "checkDuplicates": "All", "normalizePhone": "All", "notifyOwner": "Department" },
       "grants": [
         { "entity": "departments", "read": "All" },
         { "entity": "employees", "read": "All" },
@@ -50,7 +52,8 @@
     },
     {
       "name": "sales", "label": "Handlowiec",
-      "actions": { "sendEmail": "Self", "createReminder": "Self" },
+      "actions": { "sendEmail": "Self", "createReminder": "Self",
+        "lookupPostalCode": "All", "checkDuplicates": "All", "normalizePhone": "All", "notifyOwner": "Self" },
       "grants": [
         { "entity": "departments", "read": "All" },
         { "entity": "employees", "read": "All", "columns": { "hiredOn": "Hidden" } },

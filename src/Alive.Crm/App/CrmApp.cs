@@ -1,12 +1,14 @@
 using System.Reflection;
 using Alive.Core.Access;
 using Alive.Core.Data;
+using Alive.Core.Forms;
 using Alive.Core.Planning;
 using Alive.Core.Query;
 using Alive.Core.Specs;
 using Alive.Core.Anchors;
 using Alive.Core.Tiles;
 using Alive.Crm.Actions;
+using Alive.Crm.Commands;
 using Alive.Crm.Data;
 using Alive.Crm.Domain;
 
@@ -35,6 +37,12 @@ public sealed class CrmApp
             new SendEmailAction(Data, Context, Outbox),
             new DecideAbsenceAction(Commands, Data),
             new CreateReminderAction(Data, Context, Outbox),
+        ]);
+        FormCommands = new CommandCatalog([
+            new LookupPostalCodeCommand(Acl),
+            new CheckDuplicatesCommand(Data, Engine),
+            new NormalizePhoneCommand(Acl),
+            new NotifyOwnerCommand(Data, Engine, Outbox),
         ]);
         AnchorTargets = new CrmAnchorTargets(CrmModel.Schema, Acl, ScreensFor);
         if (AnchorTargets.Check() is { Count: > 0 } drift)
@@ -78,6 +86,9 @@ public sealed class CrmApp
     public ActionCatalog Actions { get; }
     public TileValidator TileValidator { get; }
     public TileEngine Tiles { get; }
+
+    /// <summary>Commands a form may call (N5). Named <c>FormCommands</c>: <see cref="Commands"/> is the app's own operations.</summary>
+    public CommandCatalog FormCommands { get; }
 
     /// <summary>The actions this role may compose into tiles, as the copilot sees them.</summary>
     public IReadOnlyList<Core.Planning.ActionInfo> ActionsFor(UserContext ctx) =>
