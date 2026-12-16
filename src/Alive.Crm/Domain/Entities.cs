@@ -43,14 +43,69 @@ public sealed class Absence
     public string Status { get; set; } = AbsenceStatuses.Requested;
 }
 
+public static class CustomerKinds
+{
+    public const string Company = "company", Person = "person";
+}
+
 public sealed class Customer
 {
     public int Id { get; set; }
     public required string Name { get; set; }
     public required string City { get; set; }
     public required string Industry { get; set; }
+    /// <summary><see cref="CustomerKinds"/>: a company (has a tax ID) or a private person (no tax ID).</summary>
+    public string Kind { get; set; } = CustomerKinds.Company;
+    /// <summary>Polish tax ID (NIP), ten digits; empty for a private person.</summary>
+    public string TaxId { get; set; } = "";
     public int OwnerId { get; set; }
     public Employee Owner { get; set; } = null!;
+    /// <summary>Optimistic concurrency (not a form field): bumped on every write.</summary>
+    public int Version { get; set; } = 1;
+}
+
+public static class ContactRoles
+{
+    public const string DecisionMaker = "decisionMaker", User = "user", Billing = "billing";
+}
+
+/// <summary>A person at a customer. Owned through the customer (row scope follows <see cref="Customer.OwnerId"/>).</summary>
+public sealed class Contact
+{
+    public int Id { get; set; }
+    public int CustomerId { get; set; }
+    public Customer Customer { get; set; } = null!;
+    public required string FullName { get; set; }
+    public string Email { get; set; } = "";
+    public string Phone { get; set; } = "";
+    /// <summary>Private mobile number: personal data, masked for managers (acl.json).</summary>
+    public string MobilePhone { get; set; } = "";
+    /// <summary><see cref="ContactRoles"/>.</summary>
+    public string Role { get; set; } = ContactRoles.User;
+    public bool IsPrimary { get; set; }
+    public int Version { get; set; } = 1;
+}
+
+public static class AddressKinds
+{
+    public const string Correspondence = "correspondence", Billing = "billing", Delivery = "delivery";
+}
+
+/// <summary>An address of a customer, optionally of one of its contacts (e.g. the warehouse of a delivery).</summary>
+public sealed class Address
+{
+    public int Id { get; set; }
+    public int CustomerId { get; set; }
+    public Customer Customer { get; set; } = null!;
+    /// <summary>Only a child foreign key (contacts.addresses): no navigation and not a form field, so expressions never see null.</summary>
+    public int? ContactId { get; set; }
+    /// <summary><see cref="AddressKinds"/>.</summary>
+    public string Kind { get; set; } = AddressKinds.Correspondence;
+    public string Street { get; set; } = "";
+    public string PostalCode { get; set; } = "";
+    public string City { get; set; } = "";
+    public string Country { get; set; } = "Polska";
+    public int Version { get; set; } = 1;
 }
 
 public static class DealStages

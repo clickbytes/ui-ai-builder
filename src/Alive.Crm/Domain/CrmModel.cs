@@ -17,6 +17,8 @@ public static class CrmModel
         ["Pracownicy"] = "Employees",
         ["Nieobecności"] = "Absences",
         ["Klienci"] = "Customers",
+        ["Kontakty"] = "Contacts",
+        ["Adresy"] = "Addresses",
         ["Szanse sprzedaży"] = "Deals",
         ["Umowy"] = "Contracts",
         ["Wypłaty"] = "Payslips",
@@ -27,6 +29,10 @@ public static class CrmModel
         ["Pracownicy: dział, stanowisko, e-mail, data zatrudnienia."] = "Employees: department, position, e-mail, hire date.",
         ["Urlopy i inne nieobecności z okresem od–do i statusem wniosku."] = "Leave and other absences with a from–to period and request status.",
         ["Klienci firmy z opiekunem handlowym."] = "Company customers with their sales owner.",
+        ["Osoby kontaktowe klientów: imię i nazwisko, e-mail, telefony, rola i kontakt główny."] =
+            "Customer contacts: full name, e-mail, phones, role and primary contact.",
+        ["Adresy klientów i kontaktów: korespondencyjny, do faktur i dostawy."] =
+            "Customer and contact addresses: correspondence, billing and delivery.",
         ["Szanse sprzedaży: etap, wartość, planowane zamknięcie."] = "Sales deals: stage, value, planned close.",
         ["Umowy pracowników i wynagrodzenie brutto."] = "Employee contracts and gross pay.",
         ["Lista płac: miesiąc, brutto, netto."] = "Payroll list: month, gross, net.",
@@ -48,6 +54,14 @@ public static class CrmModel
         ["Klient"] = "Customer",
         ["Miasto"] = "City",
         ["Branża"] = "Industry",
+        ["NIP"] = "Tax ID",
+        ["Telefon"] = "Phone",
+        ["Telefon komórkowy"] = "Mobile phone",
+        ["Rola"] = "Role",
+        ["Kontakt główny"] = "Primary contact",
+        ["Ulica"] = "Street",
+        ["Kod pocztowy"] = "Postal code",
+        ["Kraj"] = "Country",
         ["Szansa"] = "Deal",
         ["Etap"] = "Stage",
         ["Wartość"] = "Value",
@@ -86,11 +100,20 @@ public static class CrmModel
         ["umowa o pracę"] = "employment contract",
         ["zlecenie"] = "mandate contract",
         ["B2B"] = "B2B",
+        ["firma"] = "company",
+        ["osoba prywatna"] = "private person",
+        ["decydent"] = "decision maker",
+        ["użytkownik"] = "user",
+        ["rozliczenia"] = "billing",
+        ["korespondencyjny"] = "correspondence",
+        ["do faktur"] = "billing",
+        ["dostawy"] = "delivery",
 
         // Sensitivity notes (shown in refusals and the catalog)
         ["zdrowie/rodzicielstwo, widoczne tylko dla kadr i samego zainteresowanego"] =
             "health/parenthood, visible only to HR and the person concerned",
         ["płace"] = "pay",
+        ["dane osobowe: telefon prywatny"] = "personal data: private phone",
 
         // Role labels (acl.json)
         ["Administrator"] = "Administrator",
@@ -128,6 +151,26 @@ public static class CrmModel
         new(DealStages.Negotiation, "negocjacje"),
         new(DealStages.Won, "wygrana"),
         new(DealStages.Lost, "przegrana"),
+    ];
+
+    private static readonly EnumValue[] CustomerKindValues =
+    [
+        new(CustomerKinds.Company, "firma"),
+        new(CustomerKinds.Person, "osoba prywatna"),
+    ];
+
+    private static readonly EnumValue[] ContactRoleValues =
+    [
+        new(ContactRoles.DecisionMaker, "decydent"),
+        new(ContactRoles.User, "użytkownik"),
+        new(ContactRoles.Billing, "rozliczenia"),
+    ];
+
+    private static readonly EnumValue[] AddressKindValues =
+    [
+        new(AddressKinds.Correspondence, "korespondencyjny"),
+        new(AddressKinds.Billing, "do faktur"),
+        new(AddressKinds.Delivery, "dostawy"),
     ];
 
     public static DataSchema Schema { get; } = new(
@@ -184,10 +227,59 @@ public static class CrmModel
                 F("name", "Klient", FieldType.Text, "Name"),
                 F("city", "Miasto", FieldType.Text, "City"),
                 F("industry", "Branża", FieldType.Text, "Industry"),
+                F("kind", "Rodzaj", FieldType.Enum, "Kind", CustomerKindValues),
+                F("taxId", "NIP", FieldType.Text, "TaxId"),
             ],
             Relations = [new("owner", "Opiekun", "employees", "Owner")],
+            Children =
+            [
+                new("contacts", "Kontakty", "contacts", "CustomerId"),
+                new("addresses", "Adresy", "addresses", "CustomerId"),
+            ],
             OwnerPath = "OwnerId",
             DepartmentPath = "Owner.DepartmentId",
+            VersionProperty = "Version",
+        },
+        new EntityMeta
+        {
+            Name = "contacts", Label = "Kontakty",
+            Description = "Osoby kontaktowe klientów: imię i nazwisko, e-mail, telefony, rola i kontakt główny.",
+            ClrType = typeof(Contact),
+            Fields =
+            [
+                F("id", "ID", FieldType.Number, "Id"),
+                F("fullName", "Imię i nazwisko", FieldType.Text, "FullName"),
+                F("email", "E-mail", FieldType.Text, "Email"),
+                F("phone", "Telefon", FieldType.Text, "Phone"),
+                F("mobilePhone", "Telefon komórkowy", FieldType.Text, "MobilePhone",
+                    sensitivity: "dane osobowe: telefon prywatny", mask: "•••"),
+                F("role", "Rola", FieldType.Enum, "Role", ContactRoleValues),
+                F("isPrimary", "Kontakt główny", FieldType.Bool, "IsPrimary"),
+            ],
+            Relations = [new("customer", "Klient", "customers", "Customer")],
+            Children = [new("addresses", "Adresy", "addresses", "ContactId")],
+            OwnerPath = "Customer.OwnerId",
+            DepartmentPath = "Customer.Owner.DepartmentId",
+            VersionProperty = "Version",
+        },
+        new EntityMeta
+        {
+            Name = "addresses", Label = "Adresy",
+            Description = "Adresy klientów i kontaktów: korespondencyjny, do faktur i dostawy.",
+            ClrType = typeof(Address),
+            Fields =
+            [
+                F("id", "ID", FieldType.Number, "Id"),
+                F("kind", "Rodzaj", FieldType.Enum, "Kind", AddressKindValues),
+                F("street", "Ulica", FieldType.Text, "Street"),
+                F("postalCode", "Kod pocztowy", FieldType.Text, "PostalCode"),
+                F("city", "Miasto", FieldType.Text, "City"),
+                F("country", "Kraj", FieldType.Text, "Country"),
+            ],
+            Relations = [new("customer", "Klient", "customers", "Customer")],
+            OwnerPath = "Customer.OwnerId",
+            DepartmentPath = "Customer.Owner.DepartmentId",
+            VersionProperty = "Version",
         },
         new EntityMeta
         {

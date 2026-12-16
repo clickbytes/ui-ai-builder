@@ -61,17 +61,84 @@ public static class CrmSeed
                 From = today.AddDays(a.From), To = today.AddDays(a.To), Days = a.To - a.From + 1, Status = a.Status,
             });
 
-        (int Id, string Name, string City, string Industry, int Owner)[] customers =
+        // Companies 1, 3, 4, 5 (with NIP) and two private persons, 2 and 6 (no NIP).
+        (int Id, string Name, string City, string Industry, int Owner, string Kind, string TaxId)[] customers =
         [
-            (1, "Hurtownia Bałtyk", "Gdańsk", "handel", 7),
-            (2, "Mazowieckie Młyny", "Warszawa", "spożywcza", 7),
-            (3, "Tatra Logistics", "Kraków", "logistyka", 8),
-            (4, "Odra Energia", "Wrocław", "energetyka", 8),
-            (5, "Warta Software", "Poznań", "IT", 6),
-            (6, "Wisła Meble", "Toruń", "produkcja", 7),
+            (1, "Hurtownia Bałtyk", "Gdańsk", "handel", 7, CustomerKinds.Company, "5210348172"),
+            (2, "Zofia Krawczyk", "Warszawa", "spożywcza", 7, CustomerKinds.Person, ""),
+            (3, "Tatra Logistics", "Kraków", "logistyka", 8, CustomerKinds.Company, "7182654939"),
+            (4, "Odra Energia", "Wrocław", "energetyka", 8, CustomerKinds.Company, "6341029574"),
+            (5, "Warta Software", "Poznań", "IT", 6, CustomerKinds.Company, "9456172089"),
+            (6, "Wiesław Sikora", "Toruń", "produkcja", 7, CustomerKinds.Person, ""),
         ];
         foreach (var c in customers)
-            d.Customers.Add(new Customer { Id = c.Id, Name = c.Name, City = c.City, Industry = c.Industry, OwnerId = c.Owner, Owner = E(c.Owner) });
+            d.Customers.Add(new Customer
+            {
+                Id = c.Id, Name = c.Name, City = c.City, Industry = c.Industry, Kind = c.Kind, TaxId = c.TaxId,
+                OwnerId = c.Owner, Owner = E(c.Owner), Version = 1,
+            });
+
+        // Two to three contacts per customer, exactly one primary (the first decision maker). The e-mail of
+        // Marek Zieliński (an external accountant) is deliberately the same at customers 1 and 3, whose owners are
+        // Ewa (7) and Michał (8): the duplicate check must warn about it.
+        const string DecisionMaker = ContactRoles.DecisionMaker, User = ContactRoles.User, Billing = ContactRoles.Billing;
+        (int Customer, string FullName, string Email, string Role, bool Primary, string Phone, string Mobile)[] contacts =
+        [
+            (1, "Adam Nowicki", "adam.nowicki@baltyk.pl", DecisionMaker, true, "+48 601 234 567", "601234568"),
+            (1, "Marek Zieliński", "marek.zielinski@zielinski-ksiegowosc.pl", Billing, false, "602-345-678", "603 456 789"),
+            (2, "Zofia Krawczyk", "zofia.krawczyk@krawczyk.pl", DecisionMaker, true, "+48 604 567 890", "604567891"),
+            (2, "Grzegorz Krawczyk", "grzegorz.krawczyk@krawczyk.pl", User, false, "605 678 901", "+48 605 678 902"),
+            (3, "Ryszard Kubiak", "ryszard.kubiak@tatra-logistics.pl", DecisionMaker, true, "+48 606 789 012", "0048 606 789 013"),
+            (3, "Magdalena Wróbel", "magdalena.wrobel@tatra-logistics.pl", User, false, "607 890 123", "+48 607 890 124"),
+            (3, "Marek Zieliński", "marek.zielinski@zielinski-ksiegowosc.pl", Billing, false, "608 901 234", "+48 608 901 235"),
+            (4, "Halina Dudek", "halina.dudek@odra-energia.pl", DecisionMaker, true, "+48 609 012 345", "609012346"),
+            (4, "Bartosz Kaczmarek", "bartosz.kaczmarek@odra-energia.pl", User, false, "610-111-222", "+48 611 222 333"),
+            (5, "Krzysztof Jankowski", "krzysztof.jankowski@warta-software.pl", DecisionMaker, true, "+48 612 333 444", "612 333 445"),
+            (5, "Natalia Adamska", "natalia.adamska@warta-software.pl", User, false, "613444555", "+48 613 444 556"),
+            (5, "Dariusz Maciejewski", "dariusz.maciejewski@warta-software.pl", Billing, false, "614-555-666", "+48614555667"),
+            (6, "Wiesław Sikora", "wieslaw.sikora@sikora.pl", DecisionMaker, true, "+48 615 666 777", "+48 615 666 778"),
+            (6, "Aleksandra Sikora", "aleksandra.sikora@sikora.pl", User, false, "616777888", "616 777 889"),
+        ];
+        var contactId = 1;
+        foreach (var c in contacts)
+        {
+            var customer = d.Customers.Single(x => x.Id == c.Customer);
+            d.Contacts.Add(new Contact
+            {
+                Id = contactId++, CustomerId = customer.Id, Customer = customer, FullName = c.FullName, Email = c.Email,
+                Phone = c.Phone, MobilePhone = c.Mobile, Role = c.Role, IsPrimary = c.Primary, Version = 1,
+            });
+        }
+
+        // A correspondence address for every customer, billing for companies 1, 3 and 4 (company 5 uses its
+        // correspondence address for billing), delivery for 3 (to a contact's warehouse) and 5. City matches the customer.
+        (int Customer, string Kind, string Street, string PostalCode, string City, string? ContactName)[] addresses =
+        [
+            (1, AddressKinds.Correspondence, "ul. Hallera 18", "80-831", "Gdańsk", null),
+            (1, AddressKinds.Billing, "ul. Długa 5", "80-001", "Gdańsk", null),
+            (2, AddressKinds.Correspondence, "ul. Marszałkowska 12/4", "00-950", "Warszawa", null),
+            (3, AddressKinds.Correspondence, "ul. Józefa Dietla 60", "31-042", "Kraków", null),
+            (3, AddressKinds.Billing, "ul. Basztowa 14", "30-001", "Kraków", null),
+            (3, AddressKinds.Delivery, "ul. Magazynowa 7", "30-001", "Kraków", "Magdalena Wróbel"),
+            (4, AddressKinds.Correspondence, "ul. Świdnicka 9", "50-001", "Wrocław", null),
+            (4, AddressKinds.Billing, "ul. Gajowicka 22", "53-611", "Wrocław", null),
+            (5, AddressKinds.Correspondence, "ul. Półwiejska 3", "60-001", "Poznań", null),
+            (5, AddressKinds.Delivery, "ul. Składowa 8", "61-131", "Poznań", null),
+            (6, AddressKinds.Correspondence, "ul. Szeroka 31", "87-100", "Toruń", null),
+        ];
+        var addressId = 1;
+        foreach (var a in addresses)
+        {
+            var customer = d.Customers.Single(x => x.Id == a.Customer);
+            var contact = a.ContactName is null
+                ? null
+                : d.Contacts.Single(x => x.CustomerId == customer.Id && x.FullName == a.ContactName);
+            d.Addresses.Add(new Address
+            {
+                Id = addressId++, CustomerId = customer.Id, Customer = customer, ContactId = contact?.Id, Kind = a.Kind,
+                Street = a.Street, PostalCode = a.PostalCode, City = a.City, Country = "Polska", Version = 1,
+            });
+        }
 
         // Close offsets are days from today. Owners follow the customer: 1, 2, 6 are Ewa's, 3, 4 Michał's, 5 Jan's.
         // Deals 1 (Ewa) and 3 (Michał) keep their owners; Negotiation is reserved for 2 and 5.
@@ -159,6 +226,8 @@ public sealed class CrmData
     public List<Employee> Employees { get; } = [];
     public List<Absence> Absences { get; } = [];
     public List<Customer> Customers { get; } = [];
+    public List<Contact> Contacts { get; } = [];
+    public List<Address> Addresses { get; } = [];
     public List<Deal> Deals { get; } = [];
     public List<Contract> Contracts { get; } = [];
     public List<Payslip> Payslips { get; } = [];
