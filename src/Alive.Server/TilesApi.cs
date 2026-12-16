@@ -28,7 +28,7 @@ internal static class TilesApi
         {
             lock (seedLock)
             {
-                if (seeded.Add(ctx.UserId) && store.ForOwner(ctx).Count == 0)
+                if (seeded.Add(ctx.UserId) && !store.ForOwner(ctx).Any(t => IsBoard(t.Spec)))
                     foreach (var (login, tile) in StarterTiles.Load().Where(s => s.Login == ctx.Login))
                     {
                         try { store.Add(ctx, crm.TileValidator.Validate(tile, ctx), TileState.Saved, crm.Clock.GetUtcNow()); }
@@ -40,40 +40,12 @@ internal static class TilesApi
 
         SavedTile Owned(int id, UserContext ctx) => store.Find(id, ctx) ?? throw new NotFoundException($"tile {id}");
 
-        object Detail(SavedTile t, UserContext ctx, RunRequest? body)
-        {
-            var run = crm.Tiles.Run(t.Spec, ctx, ViewEngine.ParseArgs(body?.Args));
-            return new
-            {
-                tile = Summary(t, ctx),
-                spec = t.Spec with { Actions = t.Spec.Actions.Select(a => a with { Label = a.LabelFor(ctx) }).ToList() },
-                result = run.Result,
-                face = Face(run.Face, t.Spec),
-                manifest = crm.Tiles.Manifest(t.Spec, ctx),
-                recipe = crm.Tiles.Recipe(t.Spec, ctx),
-                log = crm.ActionLog.ForTile(t.Id, ctx),
-            };
-        }
+        object Detail(SavedTile t, UserContext ctx, RunRequest? body) => TileDetail(crm, t, ctx, body);
 
         api.MapGet("/tiles", (HttpContext http) =>
         {
             var ctx = user(http);
-            return Board(ctx).Select(t =>
-            {
-                object? face;
-                try { face = Face(crm.Tiles.Run(t.Spec, ctx).Face, t.Spec); }
-                catch (Exception e) when (e is SpecRejectedException or AccessDeniedException) { face = null; } // asleep: the ACL changed
-                return new
-                {
-                    t.Id,
-                    title = Title(t.Spec, ctx),
-                    t.Spec.Icon,
-                    state = State(t),
-                    face,
-                    actions = t.Spec.Actions.Select((a, i) => new { index = i, a.Action, label = a.LabelFor(ctx) }),
-                    t.Spec.Autonomy,
-                };
-            });
+            return Board(ctx).Where(t => IsBoard(t.Spec)).Select(t => Card(crm, t, ctx));
         });
 
         api.MapGet("/tiles/{id:int}", (int id, HttpContext http) =>
@@ -166,11 +138,49 @@ internal static class TilesApi
         api.MapGet("/actions/log", (HttpContext http) => crm.ActionLog.For(user(http)));
     }
 
-    private static object Summary(SavedTile t, UserContext ctx) =>
+    /// <summary>Board tiles: no anchor, or anchored to the board itself. Anchored ones live on their screens.</summary>
+    internal static bool IsBoard(TileSpec spec) => spec.Anchor is null || spec.Anchor.Target == Core.Anchors.AnchorTargets.Board;
+
+    /// <summary>A tile as the board (or a banner) draws it; null face = asleep (the ACL or the place changed).</summary>
+    internal static object Card(CrmApp crm, SavedTile t, UserContext ctx)
+    {
+        object? face;
+        try { face = Face(crm.Tiles.Run(t.Spec, ctx).Face, t.Spec); }
+        catch (Exception e) when (e is SpecRejectedException or AccessDeniedException or NotFoundException) { face = null; }
+        return new
+        {
+            t.Id,
+            title = Title(t.Spec, ctx),
+            t.Spec.Icon,
+            state = State(t),
+            face,
+            actions = t.Spec.Actions.Select((a, i) => new { index = i, a.Action, label = a.LabelFor(ctx) }),
+            t.Spec.Autonomy,
+        };
+    }
+
+    /// <summary>Tile detail: run, face, manifest, recipe, log. <paramref name="ctx"/> carries bound rows for row anchors.</summary>
+    internal static object TileDetail(CrmApp crm, SavedTile t, UserContext ctx, RunRequest? body)
+    {
+        var run = crm.Tiles.Run(t.Spec, ctx, ViewEngine.ParseArgs(body?.Args));
+        return new
+        {
+            tile = Summary(t, ctx),
+            spec = t.Spec with { Actions = t.Spec.Actions.Select(a => a with { Label = a.LabelFor(ctx) }).ToList() },
+            result = run.Result,
+            face = Face(run.Face, t.Spec),
+            manifest = crm.Tiles.Manifest(t.Spec, ctx),
+            recipe = crm.Tiles.Recipe(t.Spec, ctx),
+            log = crm.ActionLog.ForTile(t.Id, ctx),
+            row = ctx.Rows?.Label,
+        };
+    }
+
+    internal static object Summary(SavedTile t, UserContext ctx) =>
         new { t.Id, title = Title(t.Spec, ctx), t.Spec.Icon, state = State(t), t.Uses, t.CreatedAt };
 
     /// <summary>The face as the board draws it; a counter's unit travels as <c>unit</c>.</summary>
-    private static object Face(TileFaceValue f, TileSpec spec) => new
+    internal static object Face(TileFaceValue f, TileSpec spec) => new
     {
         f.Kind, f.Count, f.Attention,
         text = f.Kind == "counter" ? null : f.Text,
@@ -184,10 +194,10 @@ internal static class TilesApi
         status = Lower(m.Status), m.CreatedAt, m.SendAfter,
     };
 
-    private static string Title(TileSpec spec, UserContext ctx) => ctx.English && spec.TitleEn is { } en ? en : spec.Title;
-    private static string State(SavedTile t) => t.State == TileState.Saved ? "saved" : "draft";
+    internal static string Title(TileSpec spec, UserContext ctx) => ctx.English && spec.TitleEn is { } en ? en : spec.Title;
+    internal static string State(SavedTile t) => t.State == TileState.Saved ? "saved" : "draft";
     private static string Lower(OutboxStatus s) => s.ToString().ToLowerInvariant();
-    private static string Pick(UserContext ctx, string pl, string en) => ctx.English ? en : pl;
+    internal static string Pick(UserContext ctx, string pl, string en) => ctx.English ? en : pl;
 }
 
 public sealed record ActionRequest(int[]? RowIds, JsonElement? Args);

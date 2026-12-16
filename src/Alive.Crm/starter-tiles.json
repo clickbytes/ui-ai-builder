@@ -65,7 +65,8 @@
             "type",
             "from",
             "to",
-            "days"
+            "days",
+            "status"
           ],
           "filters": [
             {
@@ -209,7 +210,8 @@
             "employee.fullName",
             "from",
             "to",
-            "days"
+            "days",
+            "status"
           ],
           "filters": [
             {

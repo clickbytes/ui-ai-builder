@@ -124,6 +124,7 @@ public sealed class ViewEngine(SecureDataSource data, TimeProvider clock)
                 };
             case FieldType.Number:
                 var target = Nullable.GetUnderlyingType(column.Type) ?? column.Type;
+                if (SpecValidator.BoundRowsToken(f.Value) is { } token) return BoundRowFilter(q, f, token, column, target);
                 var number = SpecValidator.UserToken(f.Value) switch
                 {
                     "$me" => q.Context.EmployeeId,
@@ -140,6 +141,28 @@ public sealed class ViewEngine(SecureDataSource data, TimeProvider clock)
             default:
                 throw new InvalidOperationException($"unsupported field type {type}");
         }
+    }
+
+    /// <summary>
+    /// <c>"$row"</c> (op eq) and <c>"$rows"</c> (op in): the ids come only from the rows the server bound (ctx.Rows),
+    /// never from the spec. Refused without bound rows, and on a field that is not the id of the bound entity.
+    /// </summary>
+    private Expression BoundRowFilter(SecureQuery q, FilterSpec f, string token, Expression column, Type target)
+    {
+        var bound = q.Context.Rows ?? throw new AccessDeniedException($"'{token}' needs bound rows");
+        var resolved = data.Schema.Resolve(q.Entity, f.Field)!;
+        if (!SpecValidator.IdentifiesRow(resolved, bound.Entity))
+            throw new AccessDeniedException($"field '{f.Field}' is not the id of '{bound.Entity}'");
+
+        if (token == "$row")
+        {
+            if (f.Op != "eq") throw new InvalidOperationException("'$row' takes operator eq");
+            return Compare("eq", column, Constant(Convert.ChangeType(bound.Id, target), column.Type));
+        }
+        if (f.Op != "in") throw new InvalidOperationException("'$rows' takes operator in");
+        var ids = bound.Ids.Select(id => Constant(Convert.ChangeType(id, target), column.Type)).ToArray();
+        return Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [column.Type],
+            Expression.NewArrayInit(column.Type, ids), column);
     }
 
     private static Expression Compare(string op, Expression left, Expression right) => op switch

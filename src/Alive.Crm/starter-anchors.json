@@ -1,0 +1,190 @@
+[
+  {
+    "login": "anna",
+    "tiles": [
+      {
+        "title": "Urlop tej osoby",
+        "titleEn": "This person's leave",
+        "icon": "calendar",
+        "view": {
+          "title": "Urlop tej osoby",
+          "component": "table",
+          "entity": "leaveBalances",
+          "columns": [
+            "employee.id",
+            "employee.fullName",
+            "remainingDays",
+            "usedDays",
+            "plannedDays"
+          ],
+          "filters": [
+            {
+              "field": "employee.id",
+              "op": "eq",
+              "value": "$row"
+            }
+          ]
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "list",
+          "labelField": "remainingDays"
+        },
+        "anchor": {
+          "target": "screen.row.detail",
+          "screen": "employees"
+        },
+        "actions": [
+          {
+            "action": "sendEmail",
+            "label": "Wyślij przypomnienie",
+            "labelEn": "Send a reminder",
+            "params": {
+              "to": "employee",
+              "subject": "Urlop do wykorzystania",
+              "body": "Dzień dobry {{employee.fullName}},\nzostało Ci {{remainingDays}} dni urlopu. Zaplanuj je proszę."
+            }
+          }
+        ],
+        "autonomy": 1
+      }
+    ]
+  },
+  {
+    "login": "jan",
+    "tiles": [
+      {
+        "title": "Termin zamknięcia",
+        "titleEn": "Close date",
+        "icon": "clock",
+        "view": {
+          "title": "Szanse sprzedaży",
+          "component": "table",
+          "entity": "deals",
+          "columns": [
+            "title",
+            "customer.name",
+            "stage",
+            "value",
+            "expectedClose",
+            "owner.fullName"
+          ],
+          "sort": {
+            "field": "expectedClose",
+            "direction": "asc"
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "badge"
+        },
+        "badge": {
+          "cases": [
+            {
+              "when": [
+                {
+                  "field": "stage",
+                  "op": "in",
+                  "value": [
+                    "lead",
+                    "proposal",
+                    "negotiation"
+                  ]
+                },
+                {
+                  "field": "expectedClose",
+                  "op": "lte",
+                  "value": "$today"
+                }
+              ],
+              "tone": "bad",
+              "text": "po terminie",
+              "textEn": "overdue"
+            },
+            {
+              "when": [
+                {
+                  "field": "stage",
+                  "op": "in",
+                  "value": [
+                    "lead",
+                    "proposal",
+                    "negotiation"
+                  ]
+                },
+                {
+                  "field": "expectedClose",
+                  "op": "lte",
+                  "value": "$weekEnd"
+                }
+              ],
+              "tone": "warn",
+              "text": "w tym tygodniu",
+              "textEn": "this week"
+            }
+          ]
+        },
+        "anchor": {
+          "target": "screen.column",
+          "screen": "deals",
+          "field": "expectedClose"
+        },
+        "autonomy": 0
+      }
+    ]
+  },
+  {
+    "login": "piotr",
+    "tiles": [
+      {
+        "title": "Wnioski na dłużej niż 3 dni",
+        "titleEn": "Requests longer than 3 days",
+        "icon": "check",
+        "view": {
+          "title": "Wnioski na dłużej niż 3 dni",
+          "component": "table",
+          "entity": "absences",
+          "columns": [
+            "employee.fullName",
+            "from",
+            "to",
+            "days"
+          ],
+          "filters": [
+            {
+              "field": "status",
+              "op": "eq",
+              "value": "requested"
+            },
+            {
+              "field": "days",
+              "op": "gt",
+              "value": 3
+            }
+          ],
+          "sort": {
+            "field": "from",
+            "direction": "asc"
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "counter",
+          "unit": "wniosków",
+          "unitEn": "requests"
+        },
+        "anchor": {
+          "target": "screen.banner",
+          "screen": "absences-requests"
+        },
+        "autonomy": 0
+      }
+    ]
+  }
+]

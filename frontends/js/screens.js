@@ -3,6 +3,7 @@ import { api, h, friendlyError, toast, session, hooks, ApiError } from './core.j
 import { t } from './i18n.js';
 import { catalogValues } from './catalog.js';
 import { tableView, summaryView } from './table.js';
+import { attachScreen, selectionFor, onBuildModeChange } from './anchors-wand.js';
 
 const main = () => document.getElementById('main');
 
@@ -10,16 +11,35 @@ export function showError(e) {
   main().replaceChildren(h('div', { class: 'notice error' }, friendlyError(e)));
 }
 
+// The built-in screen on show, with its last run: build-mode and selection changes re-render it from memory.
+let screen = null; // {id, data, panel}
+
 export async function openScreen(id, args) {
   hooks.markCurrent('screen', id);
   try {
     const data = await api('POST', `/api/screens/${encodeURIComponent(id)}/run`, args ? { args } : {});
-    main().replaceChildren(viewPanel({
-      spec: data.spec, result: data.result, actions: data.screen.actions,
-      runAgain: (a) => openScreen(id, a),
-    }));
+    screen = { id, data, panel: null };
+    showScreen(true);
   } catch (e) { showError(e); }
 }
+
+function showScreen(refresh) {
+  const { id, data } = screen;
+  const panel = viewPanel({
+    spec: data.spec, result: data.result, actions: data.screen.actions,
+    runAgain: (a) => openScreen(id, a),
+    selection: selectionFor(id, data.result.rows),
+  });
+  screen.panel = panel;
+  main().replaceChildren(panel);
+  attachScreen({
+    screenId: id, title: data.spec.title, root: panel, result: data.result, refresh,
+    rerender: () => showScreen(false),
+  });
+}
+
+// The "Build here" switch changes the checkboxes of the shown table: re-render it from memory.
+onBuildModeChange(() => { if (screen?.panel?.isConnected) showScreen(false); });
 
 export async function openView(id, args) {
   hooks.markCurrent('view', id);
@@ -109,13 +129,13 @@ function exportButton(viewId, outEl) {
 
 // ---------- view panel ----------
 
-export function viewPanel({ spec, result, view, actions = [], runAgain, bare }) {
+export function viewPanel({ spec, result, view, actions = [], runAgain, bare, selection }) {
   const panel = h('div', { class: bare ? '' : 'stack' });
   if (!bare && session.me?.canCompose) panel.append(copilotBox());
 
   const card = h('div', { class: 'card' });
   const exportOut = h('div');
-  const head = h('h2', {}, spec.title);
+  const head = h('h2', { class: 'panel-title' }, spec.title);
   if (view?.state) head.append(h('span', { class: 'badge' }, view.state === 'saved' ? t('view.saved') : t('view.draft')));
   card.append(head);
 
@@ -158,9 +178,10 @@ export function viewPanel({ spec, result, view, actions = [], runAgain, bare }) 
     card.append(summaryView(spec, result));
   } else {
     const rowActions = actions.includes('decideAbsence') || actions.includes('changeDealStage');
-    card.append(tableView(spec, result, rowActions
-      ? { rowExtra: (r) => actionCells(r, actions, () => runAgain()), extraHeader: t('view.actionsHeader') }
-      : {}));
+    card.append(tableView(spec, result, {
+      ...(rowActions ? { rowExtra: (r) => actionCells(r, actions, () => runAgain()), extraHeader: t('view.actionsHeader') } : {}),
+      selection,
+    }));
   }
   card.append(h('details', {}, h('summary', {}, t('view.spec')), h('pre', {}, JSON.stringify(spec, null, 2))));
   panel.append(card);

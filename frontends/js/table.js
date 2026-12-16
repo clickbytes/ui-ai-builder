@@ -46,7 +46,7 @@ export function tableView(spec, result, opts = {}) {
     });
     headCells.push(h('th', { class: 'check' }, headBox));
   }
-  headCells.push(...cols.map((c) => h('th', { class: c.type === 'number' ? 'num' : '' }, c.label)));
+  headCells.push(...cols.map((c) => h('th', { class: c.type === 'number' ? 'num' : '', 'data-field': c.field }, c.label)));
   if (rowExtra) headCells.push(h('th', {}, extraHeader || ''));
 
   const rows = result.rows.map((r) => {
@@ -62,9 +62,9 @@ export function tableView(spec, result, opts = {}) {
       rowBoxes.push({ row: r, box });
       cells.push(h('td', { class: 'check' }, box));
     }
-    cells.push(...cols.map((c) => h('td', { class: c.type === 'number' ? 'num' : '' }, cellContent(spec, c, r[c.field]))));
+    cells.push(...cols.map((c) => h('td', { class: c.type === 'number' ? 'num' : '', 'data-field': c.field }, cellContent(spec, c, r[c.field]))));
     if (rowExtra) cells.push(h('td', {}, rowExtra(r)));
-    return h('tr', { class: selection && selection.ids.has(r._id) ? 'selected' : '' }, cells);
+    return h('tr', { class: selection && selection.ids.has(r._id) ? 'selected' : '', 'data-row': r._id }, cells);
   });
   syncHead();
   return h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, headCells)), h('tbody', {}, rows)));

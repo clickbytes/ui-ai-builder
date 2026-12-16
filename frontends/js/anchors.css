@@ -1,0 +1,93 @@
+/* ✨ wand: build switch, anchor points, selection bar, wand dialog. Loaded after tiles.css. */
+[hidden] { display: none !important; }
+
+/* "✨ Dobuduj / Build here" switch in the top bar */
+button.build-toggle {
+  border-radius: 999px; padding: 5px 12px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--text); font-weight: 600; font-size: 13px; white-space: nowrap;
+}
+button.build-toggle:hover { border-color: var(--accent); }
+button.build-toggle.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* anchor points: small round accent buttons; hidden until hover, always visible in build mode */
+button.anchor-point {
+  display: inline-grid; place-items: center; flex: none; vertical-align: middle;
+  width: 22px; height: 22px; min-width: 0; padding: 0; margin: 0 0 0 6px;
+  border: 0; border-radius: 50%; background: var(--accent); color: #fff;
+  font-size: 12px; line-height: 1; box-shadow: 0 1px 3px rgba(37, 99, 235, .35);
+  opacity: 0; transform: scale(.85);
+  transition: opacity .2s ease, transform .15s ease, box-shadow .15s ease;
+  animation: wand-in .25s ease-out;
+}
+/* the animation starts from transparent; it ends at the computed opacity, so a hidden point stays hidden */
+@keyframes wand-in { from { opacity: 0; transform: scale(.5); } }
+button.anchor-point:hover { transform: scale(1.12); box-shadow: 0 2px 6px rgba(37, 99, 235, .45); }
+button.anchor-point:focus-visible { opacity: 1; outline: 3px solid var(--accent-bg); outline-offset: 2px; }
+th:hover > .anchor-point,
+.panel-title:hover > .anchor-point,
+.sidebar h3:hover > .anchor-point,
+.selection-bar:hover .anchor-point,
+tr:hover > .anchor-cell .anchor-point,
+body.build-mode .anchor-point { opacity: 1; }
+
+/* column header points are smaller than the row point */
+th .anchor-point { width: 18px; height: 18px; font-size: 10px; margin-left: 4px; }
+.sidebar h3 .anchor-point { width: 18px; height: 18px; font-size: 10px; margin-left: 6px; }
+.panel-title .anchor-point { width: 24px; height: 24px; font-size: 13px; margin-left: 10px; }
+
+/* row point: a narrow last column */
+th.anchor-head { width: 40px; }
+td.anchor-cell { width: 40px; text-align: center; padding: 4px 6px; }
+
+/* selection toolbar: shown above the table when rows are ticked */
+.selection-bar {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 7px 10px;
+  border-radius: 8px; background: var(--accent-bg); color: var(--accent); font-weight: 600; font-size: 14px;
+}
+.selection-bar .anchor-point { opacity: 1; margin-left: auto; }
+
+/* build mode: a subtle dashed outline around every anchorable area */
+body.build-mode .panel-title { outline: 1px dashed rgba(37, 99, 235, .5); outline-offset: 4px; border-radius: 6px; }
+body.build-mode .sidebar h3 { outline: 1px dashed rgba(37, 99, 235, .5); outline-offset: 3px; border-radius: 4px; }
+body.build-mode th.anchorable { outline: 1px dashed rgba(37, 99, 235, .5); outline-offset: -4px; }
+body.build-mode td.anchor-cell { outline: 1px dashed rgba(37, 99, 235, .5); outline-offset: -4px; }
+body.build-mode .selection-bar { outline: 1px dashed rgba(37, 99, 235, .5); outline-offset: 2px; }
+
+/* wand dialog (native <dialog>; backdrop and head/body layout come from tiles.css) */
+.wand-dialog {
+  width: min(640px, 94vw); max-height: 90vh; padding: 0; border: 0; border-radius: 16px;
+  background: var(--panel); color: var(--text); box-shadow: 0 24px 70px rgba(15, 23, 42, .28);
+}
+.wand-dialog::backdrop { background: rgba(15, 23, 42, .45); backdrop-filter: blur(2px); }
+.wand-dialog[open] { animation: dlg-in .18s ease-out; }
+.wand-dialog .dlg-body { min-height: 0; font-size: 15px; }
+.wand-icon {
+  display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px;
+  border-radius: 10px; background: var(--accent); color: #fff; font-size: 18px;
+}
+.wand-ctx { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.wand-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 12px;
+  border-radius: 999px; background: var(--accent-bg); color: var(--accent); font-weight: 600; font-size: 14px;
+}
+.wand-chip button {
+  width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; line-height: 1; font-size: 13px;
+  background: rgba(37, 99, 235, .14); color: var(--accent);
+}
+.wand-chip button:hover { background: rgba(37, 99, 235, .26); }
+.wand-hint { margin: 0 0 10px; font-size: 14px; }
+.wand-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; }
+.wand-choice button { border-radius: 999px; padding: 5px 12px; background: var(--panel); border: 1px solid var(--line); font-size: 14px; }
+.wand-choice button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.wand-sugg { margin: 0 0 8px; font-size: 14px; }
+.wand-sugg .chips { margin: 6px 0 0; }
+.wand-sugg .chip { font-size: 14px; }
+.wand-dialog textarea {
+  width: 100%; min-height: 84px; resize: vertical; font: inherit; font-size: 16px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--text);
+}
+.wand-dialog textarea:focus { outline: 3px solid var(--accent-bg); border-color: var(--accent); }
+.wand-dialog .wand-out { margin-top: 6px; font-size: 15px; }
+.wand-dialog .wand-out .notice { font-size: 15px; }
+.wand-draft-title { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; font-size: 17px; }
+.wand-draft .row { margin-top: 10px; }

@@ -1,4 +1,5 @@
 using Alive.Core.Access;
+using Alive.Core.Anchors;
 using Alive.Core.Data;
 using Alive.Core.Query;
 using Alive.Core.Specs;
@@ -13,17 +14,21 @@ public sealed record PlannedEffects(IReadOnlyList<PlannedEffect> Effects, IReadO
 /// Runs tiles. The sensor goes through <see cref="ViewEngine"/>, so the secure layer applies; the face is computed
 /// from its rows; actions run on rows the server reads again itself. The client only names row ids.
 /// </summary>
+/// <param name="anchors">The application's catalog of anchor places; only used to describe where a tile lives.</param>
 public sealed partial class TileEngine(
     SecureDataSource data,
     ViewEngine views,
     IActionCatalog actions,
-    ActionLog log)
+    ActionLog log,
+    IAnchorTargets? anchors = null)
 {
     /// <summary>Most rows one action run touches.</summary>
     public const int MaxRowsPerRun = 50;
 
     private const int BarLimit = 5;
     private const int ListLimit = 3;
+
+    private readonly BadgeEvaluator badges = new();
 
     public TileRun Run(TileSpec tile, UserContext ctx, IReadOnlyDictionary<string, DateRange>? args = null)
     {
@@ -111,6 +116,8 @@ public sealed partial class TileEngine(
     {
         var summary = tile.View.Component == "summary";
         var count = summary ? result.Rows.Sum(r => Convert.ToInt32(r["count"])) : result.Rows.Count;
+        if (tile.Face.Kind == "badge")
+            count = tile.Badge is null ? 0 : badges.Evaluate(tile.Badge, result, ctx, views.Today).Count;
         var attention = count >= tile.Rule.MinRows;
 
         return tile.Face.Kind switch
@@ -121,6 +128,9 @@ public sealed partial class TileEngine(
             "bars" => new TileFaceValue("bars", count, attention, null, Bars: Bars(tile, result, ctx)),
             "countdown" => new TileFaceValue("countdown", count, attention, null, DaysLeft: Countdown(tile, result)),
             "list" => new TileFaceValue("list", count, attention, null, Items: Items(tile, result, ctx)),
+            // A badge counts the rows that carry one; an action counts the rows it would cover, and its text is the label.
+            "badge" => new TileFaceValue("badge", count, attention, null),
+            "action" => new TileFaceValue("action", count, attention, tile.Actions.FirstOrDefault()?.LabelFor(ctx)),
             _ => throw new InvalidOperationException($"unknown face kind '{tile.Face.Kind}'"),
         };
     }

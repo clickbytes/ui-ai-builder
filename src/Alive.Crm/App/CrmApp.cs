@@ -4,6 +4,7 @@ using Alive.Core.Data;
 using Alive.Core.Planning;
 using Alive.Core.Query;
 using Alive.Core.Specs;
+using Alive.Core.Anchors;
 using Alive.Core.Tiles;
 using Alive.Crm.Actions;
 using Alive.Crm.Data;
@@ -35,8 +36,41 @@ public sealed class CrmApp
             new DecideAbsenceAction(Commands, Data),
             new CreateReminderAction(Data, Context, Outbox),
         ]);
-        TileValidator = new TileValidator(Validator, Actions, CrmModel.Schema, Acl);
-        Tiles = new TileEngine(Data, Engine, Actions, ActionLog);
+        AnchorTargets = new CrmAnchorTargets(CrmModel.Schema, Acl, ScreensFor);
+        if (AnchorTargets.Check() is { Count: > 0 } drift)
+            throw new InvalidOperationException("anchor targets inconsistent: " + string.Join("; ", drift));
+        Binder = new AnchorBinder(Data);
+        Badges = new BadgeEvaluator();
+        TileValidator = new TileValidator(Validator, Actions, CrmModel.Schema, Acl, AnchorTargets);
+        Tiles = new TileEngine(Data, Engine, Actions, ActionLog, AnchorTargets);
+    }
+
+    public CrmAnchorTargets AnchorTargets { get; }
+    public AnchorBinder Binder { get; }
+    public BadgeEvaluator Badges { get; }
+
+    public Screen? Screen(string id, UserContext ctx) => ScreensFor(ctx).FirstOrDefault(s => s.Id == id);
+
+    /// <summary>
+    /// Validates an anchored tile with its place bound: row targets bind <paramref name="rowIds"/> (or, when none
+    /// are given, as for starter tiles, the first row of the screen the user can see), so "$row"/"$rows" are checked
+    /// against a real row of the user's scope. Returns the validated tile and the bound context.
+    /// </summary>
+    public (TileSpec Tile, UserContext Ctx) ValidateAnchored(TileSpec tile, UserContext ctx, IReadOnlyList<int>? rowIds = null)
+    {
+        var bound = BindFor(tile, ctx, rowIds);
+        return (TileValidator.Validate(tile, bound), bound);
+    }
+
+    public UserContext BindFor(TileSpec tile, UserContext ctx, IReadOnlyList<int>? rowIds)
+    {
+        if (tile.Anchor is not { } anchor || anchor.Screen is null) return ctx;
+        if (anchor.Target is not (Core.Anchors.AnchorTargets.RowDetail or Core.Anchors.AnchorTargets.RowAction or Core.Anchors.AnchorTargets.Selection)) return ctx;
+        var screen = Screen(anchor.Screen, ctx) ?? throw new NotFoundException($"screen {anchor.Screen}");
+        var ids = rowIds is { Count: > 0 }
+            ? rowIds
+            : Engine.Execute(screen.Spec with { Limit = 1 }, ctx).Rows.Select(r => (int)r[ViewEngine.KeyColumn]!).ToList();
+        return ids.Count == 0 ? ctx : Binder.Bind(ctx, screen.Spec.Entity, ids);
     }
 
     public Outbox Outbox { get; }

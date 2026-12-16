@@ -1,4 +1,5 @@
 using Alive.Core.Access;
+using Alive.Core.Anchors;
 using Alive.Core.Data;
 using Alive.Core.Metadata;
 using Alive.Core.Specs;
@@ -8,13 +9,24 @@ namespace Alive.Core.Tiles;
 
 /// <summary>
 /// Checks a tile before it is saved or run: the sensor through <see cref="SpecValidator"/>, the face kind and its
-/// fields, autonomy, and every action (known, granted to the role, applicable to the sensor, placeholders visible).
+/// fields, autonomy, every action (known, granted to the role, applicable to the sensor, placeholders visible),
+/// and the anchor: the place must be in the catalog, the face must fit it (a column takes a badge, a row action or
+/// the selection an action, the other places normal faces), and anchor conditions and badge rules use visible fields.
 /// All reasons are collected and refused together, in the user's language.
 /// </summary>
-public sealed class TileValidator(SpecValidator specs, IActionCatalog actions, DataSchema schema, AccessPolicy acl)
+/// <param name="anchors">The application's catalog of anchor places; without it anchored tiles that name a screen are refused.</param>
+public sealed class TileValidator(
+    SpecValidator specs,
+    IActionCatalog actions,
+    DataSchema schema,
+    AccessPolicy acl,
+    IAnchorTargets? anchors = null)
 {
     public const int MaxActions = 3;
     public const int MaxAutonomy = 2;
+    public const int MaxShowWhen = 3;
+
+    private readonly BadgeValidator badges = new(schema, acl);
 
     /// <summary>Returns the tile when valid; throws <see cref="SpecRejectedException"/> with the reasons otherwise.</summary>
     public TileSpec Validate(TileSpec tile, UserContext ctx)
@@ -51,6 +63,7 @@ public sealed class TileValidator(SpecValidator specs, IActionCatalog actions, D
             CheckFace(tile, entity, ctx, reasons);
             CheckActions(tile, entity, ctx, reasons);
         }
+        CheckAnchor(tile, ctx, reasons);
         if (reasons.Count > 0) throw new SpecRejectedException(reasons);
         return tile;
     }
@@ -116,6 +129,161 @@ public sealed class TileValidator(SpecValidator specs, IActionCatalog actions, D
                     reasons.Add(Localizer.Pick(ctx,
                         $"pole '{face.LabelField}' musi być kolumną widoku",
                         $"the field '{face.LabelField}' must be a column of the view"));
+                break;
+
+            case "badge":
+                if (summary)
+                    reasons.Add(Localizer.Pick(ctx,
+                        "odznaka wymaga tabeli (component: table), bo jest przypisana do wiersza",
+                        "a badge needs a table (component: table), because it belongs to a row"));
+                else if (tile.Badge is null)
+                    reasons.Add(Localizer.Pick(ctx, "tarcza 'badge' wymaga reguły odznak", "the 'badge' face needs a badge rule"));
+                else reasons.AddRange(badges.Check(tile.Badge, tile.View, ctx));
+                break;
+        }
+    }
+
+    /// <summary>
+    /// The place and the face fit together. A column takes only a badge, a row action and the selection only an
+    /// action, and the other places normal faces. Badges and actions need a place; a badge rule needs the badge face.
+    /// The place is looked up in the application's catalog, so the copilot cannot invent one.
+    /// </summary>
+    private void CheckAnchor(TileSpec tile, UserContext ctx, List<string> reasons)
+    {
+        var kind = tile.Face.Kind;
+        if (tile.Badge is not null && kind != "badge")
+            reasons.Add(Localizer.Pick(ctx,
+                "reguła odznak działa tylko z tarczą 'badge'", "a badge rule works only with the 'badge' face"));
+
+        if (tile.Anchor is not { } anchor)
+        {
+            if (kind is "badge" or "action")
+                reasons.Add(Localizer.Pick(ctx,
+                    $"tarcza '{kind}' wymaga miejsca na ekranie (kotwicy), a kafelka jest na tablicy",
+                    $"the '{kind}' face needs a place on a screen (an anchor), and the tile is on the board"));
+            return;
+        }
+
+        var target = anchor.Target;
+        if (!AnchorTargets.All.Contains(target))
+        {
+            reasons.Add(Localizer.Pick(ctx,
+                $"nieznane miejsce '{target}' (dostępne: {string.Join(", ", AnchorTargets.All)})",
+                $"unknown place '{target}' (available: {string.Join(", ", AnchorTargets.All)})"));
+            return;
+        }
+
+        switch (target)
+        {
+            case AnchorTargets.Column when kind != "badge":
+                reasons.Add(Localizer.Pick(ctx, "kolumna przyjmuje tylko tarczę 'badge'", "a column takes only the 'badge' face"));
+                break;
+            case AnchorTargets.RowAction or AnchorTargets.Selection when kind != "action":
+                reasons.Add(Localizer.Pick(ctx,
+                    "akcja wiersza i zaznaczenie przyjmują tylko tarczę 'action'",
+                    "a row action and the selection take only the 'action' face"));
+                break;
+            case AnchorTargets.Board or AnchorTargets.Banner or AnchorTargets.RowDetail or AnchorTargets.Menu
+                when kind is "badge" or "action":
+                reasons.Add(Localizer.Pick(ctx,
+                    $"miejsce '{target}' używa zwykłych tarcz, bez 'badge' i 'action'",
+                    $"the place '{target}' uses the normal faces, not 'badge' or 'action'"));
+                break;
+        }
+
+        if (kind == "action" && tile.Actions.Count != 1)
+            reasons.Add(Localizer.Pick(ctx,
+                $"tarcza 'action' ma dokładnie jedną akcję (jest {tile.Actions.Count})",
+                $"the 'action' face has exactly one action (it has {tile.Actions.Count})"));
+        if (kind == "badge" && tile.Actions.Count > 0)
+            reasons.Add(Localizer.Pick(ctx, "tarcza 'badge' nie ma akcji", "the 'badge' face has no actions"));
+
+        if (target != AnchorTargets.Column && anchor.Field is not null)
+            reasons.Add(Localizer.Pick(ctx,
+                $"pole kotwicy dotyczy tylko kolumny, a miejsce to '{target}'",
+                $"the anchor field applies only to a column, and the place is '{target}'"));
+
+        if (target is not (AnchorTargets.Board or AnchorTargets.Menu) && string.IsNullOrWhiteSpace(anchor.Screen))
+        {
+            reasons.Add(Localizer.Pick(ctx, $"miejsce '{target}' wymaga ekranu (screen)", $"the place '{target}' needs a screen"));
+            return;
+        }
+
+        AnchorSlot? slot = null;
+        if (anchor.Screen is { Length: > 0 } screen && target != AnchorTargets.Board)
+        {
+            slot = anchors?.Find(target, screen, ctx);
+            if (slot is null && target != AnchorTargets.Menu)
+            {
+                reasons.Add(Localizer.Pick(ctx,
+                    $"ekran '{screen}' nie ma miejsca '{target}'", $"the screen '{screen}' has no place '{target}'"));
+                return;
+            }
+        }
+
+        if (target == AnchorTargets.Column)
+        {
+            if (string.IsNullOrWhiteSpace(anchor.Field))
+                reasons.Add(Localizer.Pick(ctx, "kolumna wymaga pola (field)", "a column needs a field"));
+            else CheckAnchorField(anchor.Field, slot, ctx, reasons);
+        }
+
+        if (anchor.ShowWhen.Count == 0) return;
+        if (target is not (AnchorTargets.RowDetail or AnchorTargets.RowAction))
+            reasons.Add(Localizer.Pick(ctx,
+                "warunek 'pokaż gdy' działa tylko dla panelu albo akcji wiersza",
+                "a 'show when' condition works only for a row panel or a row action"));
+        if (anchor.ShowWhen.Count > MaxShowWhen)
+            reasons.Add(Localizer.Pick(ctx,
+                $"'pokaż gdy' ma co najwyżej {MaxShowWhen} warunki", $"'show when' has at most {MaxShowWhen} conditions"));
+        if (slot is not null)
+        {
+            if (schema.Find(slot.Entity) is { } rowEntity)
+                reasons.AddRange(badges.CheckConditions(anchor.ShowWhen, rowEntity, null, ctx));
+            else
+                reasons.Add(Localizer.Pick(ctx,
+                    $"nieznane źródło '{slot.Entity}' miejsca '{target}'",
+                    $"unknown source '{slot.Entity}' of the place '{target}'"));
+        }
+    }
+
+    /// <summary>A badge column: the field must be one the catalog allows for the place, and visible to the role.</summary>
+    private void CheckAnchorField(string field, AnchorSlot? slot, UserContext ctx, List<string> reasons)
+    {
+        if (slot is null) return; // the place itself was refused above
+        if (!slot.Fields.Contains(field))
+        {
+            reasons.Add(Localizer.Pick(ctx,
+                $"na tym ekranie kolumna '{field}' nie może mieć odznak",
+                $"on this screen the column '{field}' cannot carry badges"));
+            return;
+        }
+        if (schema.Find(slot.Entity) is not { } entity)
+        {
+            reasons.Add(Localizer.Pick(ctx,
+                $"nieznane źródło '{slot.Entity}' miejsca", $"unknown source '{slot.Entity}' of the place"));
+            return;
+        }
+        if (schema.Resolve(entity, field) is not { } resolved)
+        {
+            reasons.Add(Localizer.Pick(ctx,
+                $"nieznane pole '{field}' w źródle '{schema.Text.L(entity.Label, ctx)}'",
+                $"unknown field '{field}' in the source '{schema.Text.L(entity.Label, ctx)}'"));
+            return;
+        }
+
+        var label = schema.Text.L(resolved.Field.Label, ctx);
+        switch (acl.Column(ctx.Role, resolved))
+        {
+            case ColumnRule.Masked:
+                reasons.Add(Localizer.Pick(ctx,
+                    $"pole '{label}' jest dla Twojej roli zamaskowane, nie może nosić odznak",
+                    $"field '{label}' is masked for your role and cannot carry badges"));
+                break;
+            case ColumnRule.Hidden:
+                reasons.Add(Localizer.Pick(ctx,
+                    $"pole '{label}' jest dla Twojej roli ukryte, nie może nosić odznak",
+                    $"field '{label}' is hidden for your role and cannot carry badges"));
                 break;
         }
     }

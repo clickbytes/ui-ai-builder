@@ -1,0 +1,501 @@
+// ✨ wand: the build layer of the built-in screens. It decorates a shown screen with anchor points (row end,
+// column header, screen title, selection bar, menu section) taken from GET /api/screens/{id}/anchors, and opens the
+// wand dialog, which asks the copilot for an anchored item (POST /api/copilot/anchor). Rendering anchored items in
+// place (badges, row panels, drafts) is N7's job and plugs in through registerAnchorRenderers().
+//
+// Hook API for N7 (anchors-render.js):
+//   registerAnchorRenderers({
+//     onScreenLoaded(screenId, anchorsResponse, tableEl), // after each decoration of a built screen (also on re-render)
+//     anchorDraft(response, anchor),                      // on 200 from POST /api/copilot/anchor; if absent, the dialog shows the draft
+//   })
+//   lastAnchors(screenId)  -> last GET /api/screens/{id}/anchors answer for this user and language, or null
+//   findSlot(slots, target, field?) -> slot of a response, or null
+//
+// DOM left for N7: table[data-row] on each tbody tr (value = row _id); th/td[data-field] on columns;
+// td.anchor-cell at the end of each row; h2.panel-title (the screen title); div.selection-bar above .table-wrap.
+// Server strings only ever enter the DOM as text (h() uses textContent).
+import { api, h, friendlyError, toast, session, ApiError } from './core.js';
+import { t, getLang } from './i18n.js';
+
+const BUILD_KEY = 'alive.build';
+const WAND = '✨';
+const PROGRESS = ['wand.p1', 'wand.p2', 'wand.p3', 'wand.p4'];
+const PROGRESS_MS = 1500; // rotating progress lines, as in tiles-compose.js
+const ROW_TARGETS = ['screen.row.detail', 'screen.row.action'];
+
+const renderers = { onScreenLoaded: null, anchorDraft: null };
+const cache = new Map();   // screenId -> { key, data }; key = login|lang, so a user or language switch refetches
+let menuCache = null;      // { key, slots }: the menu target is learnt from any anchors answer (probed for the first screen)
+let probing = null;        // key of a menu probe in flight
+let attached = null;       // the screen on show: { screenId, title, root, columns, rowsById, slots, rerender }
+let selBar = null;         // the selection toolbar of the screen on show
+let selection = { screenId: null, ids: new Set() }; // ticked rows of one screen (kept while the screen is shown)
+const buildListeners = new Set();
+let build = localStorage.getItem(BUILD_KEY) === '1';
+
+// ---------- public API ----------
+
+export function registerAnchorRenderers({ onScreenLoaded, anchorDraft } = {}) {
+  if (onScreenLoaded) renderers.onScreenLoaded = onScreenLoaded;
+  if (anchorDraft) renderers.anchorDraft = anchorDraft;
+}
+
+export function lastAnchors(screenId) {
+  const hit = cache.get(screenId);
+  return hit && hit.key === contextKey() ? hit.data : null;
+}
+
+export function findSlot(slots, target, field) {
+  return (slots || []).find((s) => s.target === target && (field === undefined || s.field === field)) || null;
+}
+
+export function isBuildMode() { return build; }
+
+/** Calls fn(on) after the "Build here" switch changes. Returns an unsubscribe function. */
+export function onBuildModeChange(fn) {
+  buildListeners.add(fn);
+  return () => buildListeners.delete(fn);
+}
+
+/**
+ * The ticked rows of a screen, for table.js checkboxes. Checkboxes show in build mode or while rows are ticked;
+ * null means no checkboxes. Ticks of another screen are dropped, ticks of rows no longer in the result are pruned.
+ */
+export function selectionFor(screenId, rows) {
+  if (selection.screenId !== screenId) selection = { screenId, ids: new Set() };
+  const live = new Set(rows.map((r) => r._id));
+  for (const id of [...selection.ids]) if (!live.has(id)) selection.ids.delete(id);
+  if (!build && selection.ids.size === 0) return null;
+  return { ids: selection.ids, onChange: onSelectionChange };
+}
+
+/**
+ * Decorates a built screen after its panel is in the DOM. root: the panel; result: the screen run (rows, columns).
+ * refresh: fetch the anchors again (on open); otherwise the last answer is reused (re-render after a toggle).
+ * rerender(): re-renders the panel from memory (the checkboxes change with build mode and with the selection).
+ */
+export async function attachScreen({ screenId, title, root, result, refresh = false, rerender = null }) {
+  const view = {
+    screenId,
+    title: title ?? '',
+    root,
+    columns: result.columns || [],
+    rowsById: new Map(result.rows.map((r) => [String(r._id), r])),
+    rerender,
+    slots: [],
+  };
+  attached = view;
+  selBar = null;
+  try {
+    const resp = await loadAnchors(screenId, refresh);
+    if (attached !== view || !root.isConnected || !resp) return;
+    view.slots = Array.isArray(resp.slots) ? resp.slots : [];
+    menuCache = { key: contextKey(), slots: view.slots };
+    decorate(view);
+    decorateMenu();
+    updateSelectionBar();
+    try {
+      renderers.onScreenLoaded?.(screenId, resp, root.querySelector('table'));
+    } catch (e) { console.error('anchors: onScreenLoaded failed', e); }
+  } catch (e) {
+    console.error('anchors: decoration failed', e);
+  }
+}
+
+// ---------- build switch ----------
+
+function paintBuildMode() {
+  document.body.classList.toggle('build-mode', build);
+  const btn = document.getElementById('build-toggle');
+  if (btn) {
+    btn.classList.toggle('on', build);
+    btn.setAttribute('aria-pressed', String(build));
+  }
+}
+
+function setBuildMode(on) {
+  build = on;
+  localStorage.setItem(BUILD_KEY, on ? '1' : '0');
+  paintBuildMode();
+  for (const fn of buildListeners) fn(build);
+}
+
+// ---------- anchors answer ----------
+
+function contextKey() {
+  return `${session.login}|${getLang()}`;
+}
+
+async function loadAnchors(screenId, refresh) {
+  const key = contextKey();
+  const hit = cache.get(screenId);
+  if (!refresh && hit?.key === key) return hit.data;
+  try {
+    const data = await api('GET', `/api/screens/${encodeURIComponent(screenId)}/anchors`);
+    cache.set(screenId, { key, data });
+    return data;
+  } catch {
+    // Endpoint missing or failing: the screen shows no wands and nothing breaks.
+    cache.delete(screenId);
+    return null;
+  }
+}
+
+// ---------- decoration of a built screen ----------
+
+function pointButton(onClick) {
+  return h('button', {
+    type: 'button',
+    class: 'anchor-point',
+    title: t('wand.open'),
+    'aria-label': t('wand.open'),
+    onclick: (ev) => { ev.stopPropagation(); onClick(); },
+  }, WAND);
+}
+
+function decorate(view) {
+  const { root, slots } = view;
+  if (findSlot(slots, 'screen.banner')) {
+    root.querySelector('.panel-title')?.append(pointButton(() => openWandDialog(placeOf(view, 'banner'))));
+  }
+  const table = root.querySelector('table');
+  if (!table) return;
+
+  for (const th of table.querySelectorAll('thead th[data-field]')) {
+    const field = th.dataset.field;
+    if (!findSlot(slots, 'screen.column', field)) continue;
+    th.classList.add('anchorable');
+    th.append(pointButton(() => openWandDialog(placeOf(view, 'column', { field }))));
+  }
+
+  if (slots.some((s) => ROW_TARGETS.includes(s.target))) {
+    table.querySelector('thead tr')?.append(h('th', { class: 'anchor-head' }));
+    for (const tr of table.querySelectorAll('tbody tr[data-row]')) {
+      const row = view.rowsById.get(tr.dataset.row);
+      if (!row) continue;
+      tr.append(h('td', { class: 'anchor-cell anchorable' }, pointButton(() => openWandDialog(placeOf(view, 'row', { row })))));
+    }
+  }
+}
+
+function rowLabelOf(row, columns) {
+  const col = columns.find((c) => c.type === 'text') ?? columns[0];
+  const v = col ? row[col.field] : undefined;
+  return v == null || v === '' ? `#${row._id}` : String(v);
+}
+
+function placeOf(view, kind, extra = {}) {
+  const base = { screenId: view.screenId, screenTitle: view.title, slots: view.slots };
+  switch (kind) {
+    case 'row':
+      return { ...base, kind, rowId: extra.row._id, rowLabel: rowLabelOf(extra.row, view.columns) };
+    case 'column': {
+      const col = view.columns.find((c) => c.field === extra.field);
+      return { ...base, kind, field: extra.field, fieldLabel: col?.label ?? extra.field };
+    }
+    case 'selection':
+      return { ...base, kind, rowIds: [...selection.ids] };
+    default:
+      return { ...base, kind: 'banner' };
+  }
+}
+
+// ---------- selection bar ----------
+
+function onSelectionChange() {
+  updateSelectionBar();
+  // Unticking the last row outside build mode removes the checkboxes again.
+  if (!build && selection.ids.size === 0) attached?.rerender?.();
+}
+
+function updateSelectionBar() {
+  const view = attached;
+  const n = selection.ids.size;
+  const slot = view && selection.screenId === view.screenId ? findSlot(view.slots, 'screen.selection') : null;
+  if (!view || !slot || n === 0 || !view.root.isConnected) {
+    selBar?.remove();
+    selBar = null;
+    return;
+  }
+  if (!selBar) {
+    const wrap = view.root.querySelector('.table-wrap');
+    if (!wrap) return;
+    selBar = h('div', { class: 'selection-bar' },
+      h('span', { class: 'sel-count' }),
+      pointButton(() => openWandDialog(placeOf(view, 'selection'))));
+    wrap.before(selBar);
+  }
+  selBar.querySelector('.sel-count').textContent = t('data.selected', { n });
+}
+
+// ---------- menu section headers ----------
+
+function textOf(el) {
+  return [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join('').trim();
+}
+
+function decorateMenu() {
+  const menu = document.getElementById('menu');
+  if (!menu) return;
+  const slots = menuCache?.key === contextKey() ? menuCache.slots : null;
+  if (!findSlot(slots, 'menu')) return;
+  for (const head of menu.querySelectorAll('h3')) {
+    if (head.querySelector('.anchor-point')) continue;
+    const section = textOf(head);
+    head.append(pointButton(() => openWandDialog({ kind: 'menu', screenId: null, screenTitle: '', slots, section })));
+  }
+}
+
+/** The menu target is not screen-bound: ask for the first screen once per user and language. */
+function probeMenu() {
+  const key = contextKey();
+  if (menuCache?.key === key || probing === key) return;
+  const first = session.me?.screens?.[0];
+  if (!first) return;
+  probing = key;
+  loadAnchors(first.id, false).then((resp) => {
+    if (probing === key) probing = null;
+    menuCache = { key, slots: resp?.slots ?? [] };
+    decorateMenu();
+  });
+}
+
+function installMenu() {
+  const menu = document.getElementById('menu');
+  if (!menu) return;
+  new MutationObserver(() => { decorateMenu(); probeMenu(); }).observe(menu, { childList: true });
+}
+
+// ---------- the wand dialog ----------
+
+const pickRowTarget = (place) => (place.kind === 'row'
+  ? (findSlot(place.slots, 'screen.row.detail') ? 'screen.row.detail' : 'screen.row.action')
+  : null);
+
+function currentSlot(place, rowTarget) {
+  switch (place.kind) {
+    case 'row': return findSlot(place.slots, rowTarget);
+    case 'column': return findSlot(place.slots, 'screen.column', place.field);
+    case 'banner': return findSlot(place.slots, 'screen.banner');
+    case 'selection': return findSlot(place.slots, 'screen.selection');
+    case 'menu': return findSlot(place.slots, 'menu');
+    default: return null;
+  }
+}
+
+/** The context chip's removal: row, column and selection fall back to the screen, the screen to the board. */
+function fallbackPlace(place) {
+  if (['row', 'column', 'selection'].includes(place.kind) && findSlot(place.slots, 'screen.banner')) {
+    return { ...place, kind: 'banner' };
+  }
+  return { kind: 'board', slots: [] };
+}
+
+function chipText(place) {
+  switch (place.kind) {
+    case 'row': return `${t('wand.list', { title: place.screenTitle })} › ${t('wand.row', { label: place.rowLabel })}`;
+    case 'column': return t('wand.column', { label: place.fieldLabel });
+    case 'banner': return t('wand.screen', { title: place.screenTitle });
+    case 'selection': return t('wand.selectedChip', { n: place.rowIds.length });
+    case 'menu': return t('wand.menu', { section: place.section });
+    default: return t('wand.board');
+  }
+}
+
+/** The anchor object of POST /api/copilot/anchor (the server re-binds rows and checks the screen itself). */
+function anchorOf(place, rowTarget) {
+  switch (place.kind) {
+    case 'row': return { target: rowTarget, screen: place.screenId, rowId: place.rowId };
+    case 'column': return { target: 'screen.column', screen: place.screenId, field: place.field };
+    case 'banner': return { target: 'screen.banner', screen: place.screenId };
+    case 'selection': return { target: 'screen.selection', screen: place.screenId, rowIds: place.rowIds };
+    case 'menu': return { target: 'menu', screen: null, section: place.section };
+    default: return { target: 'board', screen: null };
+  }
+}
+
+function errorBox(e) {
+  if (e instanceof ApiError && e.status === 422 && e.reasons.length) {
+    return h('div', { class: 'reasons' },
+      h('div', { class: 'reasons-title' }, t('wand.reasonsTitle')),
+      h('ul', {}, e.reasons.map((r) => h('li', {}, String(r)))),
+      h('div', { class: 'muted' }, t('wand.reasonsHint')));
+  }
+  if (e instanceof ApiError && e.status === 502) {
+    return h('div', { class: 'notice warn' }, t('err.502'), ' ', t('wand.retryHint'));
+  }
+  return h('div', { class: 'notice error' }, friendlyError(e));
+}
+
+function openWandDialog(place) {
+  const state = { place, rowTarget: pickRowTarget(place), busy: false };
+
+  const textarea = h('textarea', { rows: 3, maxlength: '500', placeholder: t('wand.placeholder') });
+  const ctxBox = h('div', { class: 'wand-ctx' });
+  const choiceBox = h('div', { class: 'wand-choice' });
+  const suggBox = h('div', { class: 'wand-sugg' });
+  const button = h('button', { class: 'primary', type: 'button' }, t('wand.build'));
+  const closeBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('common.close'), title: t('common.close') }, '✕');
+  const form = h('div', { class: 'wand-form' }, choiceBox, suggBox, textarea, h('div', { class: 'row' }, button));
+  const out = h('div', { class: 'wand-out' });
+  const dlg = h('dialog', { class: 'wand-dialog' },
+    h('div', { class: 'dlg-inner' },
+      h('div', { class: 'dlg-head' },
+        h('span', { class: 'wand-icon', 'aria-hidden': 'true' }, WAND),
+        h('h2', {}, t('wand.open')),
+        closeBtn),
+      h('div', { class: 'dlg-body' },
+        ctxBox,
+        h('p', { class: 'muted wand-hint' }, t('wand.hint')),
+        form,
+        out)));
+
+  function setPlace(next) {
+    state.place = next;
+    state.rowTarget = pickRowTarget(next);
+    renderAll();
+  }
+
+  function renderCtx() {
+    const place = state.place;
+    const chip = h('span', { class: 'wand-chip' }, chipText(place));
+    if (place.kind !== 'board') {
+      const fallback = fallbackPlace(place);
+      chip.append(h('button', {
+        type: 'button', 'aria-label': t('wand.removeContext'), title: t('wand.removeContext'),
+        onclick: () => setPlace(fallback),
+      }, '✕'));
+    }
+    ctxBox.replaceChildren(chip);
+  }
+
+  function renderChoice() {
+    const place = state.place;
+    const both = place.kind === 'row'
+      && findSlot(place.slots, 'screen.row.detail') && findSlot(place.slots, 'screen.row.action');
+    if (!both) { choiceBox.replaceChildren(); return; }
+    const option = (target, label) => h('button', {
+      type: 'button',
+      'aria-pressed': String(state.rowTarget === target),
+      onclick: () => { state.rowTarget = target; renderChoice(); renderSuggestions(); },
+    }, label);
+    choiceBox.replaceChildren(
+      h('span', { class: 'muted' }, t('wand.rowChoice')),
+      option('screen.row.detail', t('wand.rowDetail')),
+      option('screen.row.action', t('wand.rowAction')));
+  }
+
+  function renderSuggestions() {
+    const slot = currentSlot(state.place, state.rowTarget);
+    const list = (Array.isArray(slot?.suggestions) ? slot.suggestions : []).filter((s) => typeof s === 'string');
+    if (!list.length) { suggBox.replaceChildren(); return; }
+    suggBox.replaceChildren(
+      h('div', { class: 'muted' }, t('wand.suggestions')),
+      h('div', { class: 'row chips' }, list.map((s) => h('button', {
+        type: 'button', class: 'chip',
+        onclick: () => { textarea.value = s; textarea.focus(); },
+      }, s))));
+  }
+
+  function renderAll() {
+    renderCtx();
+    renderChoice();
+    renderSuggestions();
+  }
+
+  function setBusy(on) {
+    state.busy = on;
+    button.disabled = on;
+    textarea.disabled = on;
+    closeBtn.disabled = on;
+    button.textContent = on ? t('wand.building') : t('wand.build');
+  }
+
+  /** No renderer registered for drafts: the draft summary with Add (save) and Discard (delete) in the dialog. */
+  function showDraft(resp) {
+    const tile = resp?.tile ?? {};
+    const add = h('button', { class: 'primary', type: 'button', onclick: async () => {
+      try {
+        await api('POST', `/api/tiles/${tile.id}/save`, {});
+        toast(t('wand.added'));
+        dlg.close();
+      } catch (e) { toast(friendlyError(e), true); }
+    } }, t('wand.add'));
+    const discard = h('button', { class: 'danger', type: 'button', onclick: async () => {
+      try {
+        await api('DELETE', `/api/tiles/${tile.id}`);
+        toast(t('wand.discarded'));
+        form.hidden = false;
+        out.replaceChildren();
+        textarea.focus();
+      } catch (e) { toast(friendlyError(e), true); }
+    } }, t('wand.discard'));
+    form.hidden = true;
+    out.replaceChildren(h('div', { class: 'wand-draft' },
+      h('div', { class: 'notice ok' }, t('wand.draftReady')),
+      h('div', { class: 'wand-draft-title' },
+        h('strong', {}, String(tile.title ?? '')),
+        h('span', { class: 'badge' }, t(tile.state === 'draft' ? 'board.draft' : 'board.saved'))),
+      h('div', { class: 'muted' }, t('wand.draftNotice')),
+      h('div', { class: 'row' }, add, discard)));
+  }
+
+  async function build() {
+    if (state.busy) return;
+    const intent = textarea.value.trim();
+    if (!intent) {
+      out.replaceChildren(h('div', { class: 'notice' }, t('compose.empty')));
+      return;
+    }
+    const anchor = anchorOf(state.place, state.rowTarget);
+    const label = h('span', {}, t(PROGRESS[0]));
+    let step = 0;
+    const timer = setInterval(() => {
+      step = (step + 1) % PROGRESS.length;
+      label.textContent = t(PROGRESS[step]);
+    }, PROGRESS_MS);
+    out.replaceChildren(h('div', { class: 'compose-progress', role: 'status' },
+      h('span', { class: 'spinner', 'aria-hidden': 'true' }), label));
+    setBusy(true);
+    let resp = null;
+    let failure = null;
+    try {
+      resp = await api('POST', '/api/copilot/anchor', { intent, anchor });
+    } catch (e) {
+      failure = e;
+    } finally {
+      clearInterval(timer);
+      setBusy(false);
+    }
+    if (failure) { out.replaceChildren(errorBox(failure)); return; }
+    out.replaceChildren();
+    if (renderers.anchorDraft) {
+      try {
+        renderers.anchorDraft(resp, anchor);
+        dlg.close();
+        return;
+      } catch (e) {
+        toast(friendlyError(e), true);
+      }
+    }
+    showDraft(resp);
+  }
+
+  closeBtn.addEventListener('click', () => dlg.close());
+  button.addEventListener('click', build);
+  textarea.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) build(); });
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.addEventListener('cancel', (ev) => { if (state.busy) ev.preventDefault(); });
+  dlg.addEventListener('click', (ev) => { if (ev.target === dlg && !state.busy) dlg.close(); });
+
+  document.body.append(dlg);
+  renderAll();
+  dlg.showModal();
+  textarea.focus();
+}
+
+// ---------- module start ----------
+
+document.getElementById('build-toggle')?.addEventListener('click', () => setBuildMode(!build));
+paintBuildMode();
+installMenu();

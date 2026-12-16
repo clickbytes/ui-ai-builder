@@ -25,6 +25,7 @@ public static class BuiltInScreens
     private static readonly Dictionary<string, ParameterSpec> Today = new() { ["range"] = new() { Label = "Okres", Default = "today" } };
     private static readonly Dictionary<string, ParameterSpec> Month = new() { ["range"] = new() { Label = "Okres", Default = "thisMonth" } };
 
+    /// <summary>The built-in screens. Ids are stable: anchors refer to them.</summary>
     public static readonly Screen[] All =
     [
         new("employees", "Firma", new ViewSpec

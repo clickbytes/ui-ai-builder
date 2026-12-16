@@ -93,6 +93,7 @@ public static class AliveServer
             ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(views))!, "tiles.json")
             : null);
         TilesApi.Map(app.MapGroup("/api"), crm, planner as ITilePlanner ?? new RuleBasedPlanner(), tileStore, User);
+        AnchorsApi.Map(app.MapGroup("/api"), crm, planner as IAnchorPlanner ?? (object)new RuleBasedPlanner() as IAnchorPlanner, tileStore, User);
         return app;
     }
 

@@ -208,7 +208,8 @@ public sealed partial class SpecValidator(DataSchema schema, AccessPolicy acl)
                 else reasons.Add(BadOp(ctx, label, f.Op, "eq, in"));
                 break;
             case FieldType.Number:
-                if (f.Op is not ("eq" or "gt" or "gte" or "lt" or "lte")) reasons.Add(BadOp(ctx, label, f.Op, "eq, gt, gte, lt, lte"));
+                if (BoundRowsToken(f.Value) is { } token) CheckBoundRows(f, token, field, ctx, reasons);
+                else if (f.Op is not ("eq" or "gt" or "gte" or "lt" or "lte")) reasons.Add(BadOp(ctx, label, f.Op, "eq, gt, gte, lt, lte"));
                 else if (f.Value.ValueKind != JsonValueKind.Number && UserToken(f.Value) is null)
                     reasons.Add(Localizer.Pick(ctx,
                         $"'{label}': wartość musi być liczbą (albo \"$me\", \"$myDepartment\")",
@@ -272,6 +273,49 @@ public sealed partial class SpecValidator(DataSchema schema, AccessPolicy acl)
     /// </summary>
     public static string? UserToken(JsonElement e) =>
         e.ValueKind == JsonValueKind.String && e.GetString() is "$me" or "$myDepartment" ? e.GetString() : null;
+
+    /// <summary>
+    /// Bound-row tokens: <c>"$row"</c> (the anchored row, op eq) and <c>"$rows"</c> (the ticked rows, op in).
+    /// Returns the token or null. They mean something only where the server bound rows (<see cref="UserContext.Rows"/>).
+    /// </summary>
+    public static string? BoundRowsToken(JsonElement e) =>
+        e.ValueKind == JsonValueKind.String && e.GetString() is ("$row" or "$rows") ? e.GetString() : null;
+
+    /// <summary>True when the field is the id of <paramref name="entity"/>: the root's id, or a relation's id that reaches it.</summary>
+    public static bool IdentifiesRow(ResolvedField field, string entity) =>
+        field.Field.Name == "id" && field.Field.Property == field.Owner.KeyProperty && field.Owner.Name == entity;
+
+    /// <summary>
+    /// <c>"$row"</c> needs op eq and <c>"$rows"</c> op in. Both work only where rows are bound, and only on the id of the
+    /// bound entity, directly or through a relation (e.g. <c>employee.id</c> on absences under an employee row).
+    /// </summary>
+    private void CheckBoundRows(FilterSpec f, string token, ResolvedField field, UserContext ctx, List<string> reasons)
+    {
+        if (ctx.Rows is not { } bound)
+        {
+            reasons.Add(token == "$row"
+                ? Localizer.Pick(ctx, "'$row' działa tylko w miejscu powiązanym z wierszem", "'$row' only works where a row is bound")
+                : Localizer.Pick(ctx, "'$rows' działa tylko w miejscu powiązanym z wierszami", "'$rows' only works where rows are bound"));
+            return;
+        }
+
+        var label = Label(field.Field.Label, ctx);
+        var op = token == "$row" ? "eq" : "in";
+        if (f.Op != op)
+        {
+            reasons.Add(Localizer.Pick(ctx,
+                $"'{label}': '{token}' wymaga operatora {op}",
+                $"'{label}': '{token}' requires the {op} operator"));
+            return;
+        }
+        if (!IdentifiesRow(field, bound.Entity))
+        {
+            var boundLabel = Label(schema.Find(bound.Entity)?.Label ?? bound.Entity, ctx);
+            reasons.Add(Localizer.Pick(ctx,
+                $"'{label}': pole nie wskazuje na powiązany wiersz ({boundLabel})",
+                $"'{label}': the field does not point to the bound row ({boundLabel})"));
+        }
+    }
 
     private static bool IsString(JsonElement e, int max) =>
         e.ValueKind == JsonValueKind.String && e.GetString()!.Length <= max;

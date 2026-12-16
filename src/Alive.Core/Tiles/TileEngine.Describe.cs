@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Alive.Core.Access;
+using Alive.Core.Anchors;
 using Alive.Core.Metadata;
 using Alive.Core.Specs;
 using Alive.Core.Text;
@@ -70,6 +71,7 @@ public sealed partial class TileEngine
                 $"Patrzy na: {L(root.Label, ctx)} ({(summary ? "podsumowanie" : "tabela")}).",
                 $"Watches: {L(root.Label, ctx)} ({(summary ? "summary" : "table")})."),
         };
+        if (tile.Anchor is { } anchor) lines.Insert(0, PlaceLine(anchor, ctx));
         lines.AddRange(tile.View.Filters.Select(f => FilterLine(f, tile.View, root, ctx)));
         if (tile.View.Sort is { } sort)
         {
@@ -83,6 +85,7 @@ public sealed partial class TileEngine
             $"Wymaga uwagi, gdy wierszy jest co najmniej {tile.Rule.MinRows}.",
             $"Needs attention when at least {tile.Rule.MinRows} row(s) match."));
         lines.Add(FaceLine(tile, root, ctx));
+        if (tile.Badge is { } badge) lines.AddRange(BadgeLines(badge, tile.View, root, ctx));
         foreach (var action in tile.Actions)
         {
             var definition = actions.Find(action.Action);
@@ -131,22 +134,82 @@ public sealed partial class TileEngine
             return Localizer.Pick(ctx, $"Okres: nakłada się na {span}.", $"Period: overlaps {span}.");
         }
 
-        var resolved = data.Schema.Resolve(root, filter.Field);
-        var field = FieldLabel(root, filter.Field, ctx);
-        var (pl, en) = filter.Op switch
-        {
-            "eq" => ("jest", "is"),
-            "in" => ("jest jednym z", "is one of"),
-            "contains" => ("zawiera", "contains"),
-            "gt" => ("jest większe niż", "is greater than"),
-            "gte" => ("jest co najmniej", "is at least"),
-            "lt" => ("jest mniejsze niż", "is less than"),
-            "lte" => ("jest co najwyżej", "is at most"),
-            _ => (filter.Op, filter.Op),
-        };
-        var value = Value(filter.Value, view, ctx, resolved);
-        return Localizer.Pick(ctx, $"Filtr: {field} {pl} {value}.", $"Filter: {field} {en} {value}.");
+        var condition = Condition(filter, view, root, ctx);
+        return Localizer.Pick(ctx, $"Filtr: {condition}.", $"Filter: {condition}.");
     }
+
+    /// <summary>A filter as a phrase in the user's language, e.g. "Planned close is at most today".</summary>
+    private string Condition(FilterSpec filter, ViewSpec view, EntityMeta root, UserContext ctx)
+    {
+        var field = FieldLabel(root, filter.Field, ctx);
+        var verb = filter.Op switch
+        {
+            "eq" => Localizer.Pick(ctx, "jest", "is"),
+            "in" => Localizer.Pick(ctx, "jest jednym z", "is one of"),
+            "contains" => Localizer.Pick(ctx, "zawiera", "contains"),
+            "gt" => Localizer.Pick(ctx, "jest większe niż", "is greater than"),
+            "gte" => Localizer.Pick(ctx, "jest co najmniej", "is at least"),
+            "lt" => Localizer.Pick(ctx, "jest mniejsze niż", "is less than"),
+            "lte" => Localizer.Pick(ctx, "jest co najwyżej", "is at most"),
+            _ => filter.Op,
+        };
+        var value = Value(filter.Value, view, ctx, data.Schema.Resolve(root, filter.Field));
+        return $"{field} {verb} {value}";
+    }
+
+    /// <summary>One line on where the tile lives, in the user's language: the list, the row, the column or the menu.</summary>
+    private string PlaceLine(Anchor anchor, UserContext ctx)
+    {
+        var slot = anchor.Screen is null ? null : anchors?.Find(anchor.Target, anchor.Screen, ctx);
+        var entity = slot is null ? null : data.Schema.Find(slot.Entity);
+        var list = entity is not null ? L(entity.Label, ctx) : anchor.Screen ?? "";
+        var column = entity is not null && anchor.Field is { } field ? FieldLabel(entity, field, ctx) : anchor.Field ?? "";
+
+        return anchor.Target switch
+        {
+            AnchorTargets.Board => Localizer.Pick(ctx, "Żyje w: tablicy kafelków.", "Lives in: the tile board."),
+            AnchorTargets.Banner => Localizer.Pick(ctx,
+                $"Żyje w: pasek nad listą {list}.", $"Lives in: the strip above the list {list}."),
+            AnchorTargets.RowDetail => Localizer.Pick(ctx,
+                $"Żyje w: lista {list}, w każdym wierszu.", $"Lives in: list {list}, in each row."),
+            AnchorTargets.RowAction => Localizer.Pick(ctx,
+                $"Żyje w: lista {list}, w menu każdego wiersza.", $"Lives in: list {list}, in each row's menu."),
+            AnchorTargets.Column => Localizer.Pick(ctx,
+                $"Żyje w: lista {list}, w kolumnie {column}, w każdym wierszu.",
+                $"Lives in: list {list}, in the column {column}, in each row."),
+            AnchorTargets.Selection => Localizer.Pick(ctx,
+                $"Żyje w: lista {list}, na pasku zaznaczonych wierszy.", $"Lives in: list {list}, in the toolbar of ticked rows."),
+            AnchorTargets.Menu when list.Length == 0 => Localizer.Pick(ctx, "Żyje w: menu.", "Lives in: the menu."),
+            AnchorTargets.Menu => Localizer.Pick(ctx, $"Żyje w: menu, pozycja {list}.", $"Lives in: the menu, item {list}."),
+            _ => Localizer.Pick(ctx, $"Żyje w: {anchor.Target}.", $"Lives in: {anchor.Target}."),
+        };
+    }
+
+    /// <summary>The badge cases in plain words, in the order they are tried: the first case that holds gives the badge.</summary>
+    private IEnumerable<string> BadgeLines(BadgeRule rule, ViewSpec view, EntityMeta root, UserContext ctx) =>
+        rule.Cases.Select(c =>
+        {
+            var tone = ToneWords(c.Tone, ctx);
+            var text = ctx.English && !string.IsNullOrWhiteSpace(c.TextEn) ? c.TextEn : c.Text;
+            if (c.When.Count == 0)
+                return Localizer.Pick(ctx,
+                    $"Odznaka {tone}: „{text}”, w pozostałych wierszach.",
+                    $"Badge {tone}: “{text}”, in all other rows.");
+            var conditions = string.Join(Localizer.Pick(ctx, " i ", " and "),
+                c.When.Select(f => Condition(f, view, root, ctx)));
+            return Localizer.Pick(ctx,
+                $"Odznaka {tone}: „{text}”, gdy {conditions}.",
+                $"Badge {tone}: “{text}”, when {conditions}.");
+        }).ToList();
+
+    private static string ToneWords(string tone, UserContext ctx) => tone switch
+    {
+        "ok" => Localizer.Pick(ctx, "zielona", "green"),
+        "warn" => Localizer.Pick(ctx, "żółta", "yellow"),
+        "bad" => Localizer.Pick(ctx, "czerwona", "red"),
+        "info" => Localizer.Pick(ctx, "niebieska", "blue"),
+        _ => tone,
+    };
 
     private string Value(JsonElement value, ViewSpec view, UserContext ctx, ResolvedField? field)
     {
@@ -181,6 +244,7 @@ public sealed partial class TileEngine
             case "$today": return Localizer.Pick(ctx, "dziś", "today");
             case "$monthStart": return Localizer.Pick(ctx, "początek miesiąca", "start of the month");
             case "$monthEnd": return Localizer.Pick(ctx, "koniec miesiąca", "end of the month");
+            case "$weekEnd": return Localizer.Pick(ctx, "dziś + 7 dni", "today + 7 days");
         }
         if (field?.Field.Type == FieldType.Enum && field.Field.Values?.FirstOrDefault(v => v.Value == text) is { } option)
             return L(option.Label, ctx);
@@ -205,6 +269,9 @@ public sealed partial class TileEngine
             "list" => Localizer.Pick(ctx,
                 $"Tarcza: pierwsze 3 wartości ({FieldLabel(root, face.LabelField ?? "", ctx)})",
                 $"Face: first 3 values ({FieldLabel(root, face.LabelField ?? "", ctx)})"),
+            "badge" => Localizer.Pick(ctx,
+                "Tarcza: odznaka w każdym wierszu, wg reguł poniżej", "Face: a badge in each row, by the rules below"),
+            "action" => Localizer.Pick(ctx, "Tarcza: przycisk akcji.", "Face: action button."),
             _ => Localizer.Pick(ctx, $"Tarcza: {face.Kind}", $"Face: {face.Kind}"),
         };
     }
