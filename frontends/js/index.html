@@ -5,15 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Alive · mikro-CRM</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="tiles.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Alive · mikro-CRM</div>
+    <div class="brand" data-i18n="app.title">Alive · mikro-CRM</div>
     <div class="topbar-right">
       <span id="info" class="info"></span>
-      <label class="picker">Użytkownik
+      <label class="picker"><span data-i18n="app.user">Użytkownik</span>
         <select id="user-picker"></select>
       </label>
+      <div class="lang-switch" role="group" data-i18n-aria="app.lang">
+        <button type="button" data-lang="pl" aria-pressed="true">PL</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </div>
     </div>
   </header>
   <div class="layout">

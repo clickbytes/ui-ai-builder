@@ -26,6 +26,7 @@ public sealed class InMemoryCrmContext : IDataSource
             [typeof(Deal)] = data.Deals,
             [typeof(Contract)] = data.Contracts,
             [typeof(Payslip)] = data.Payslips,
+            [typeof(LeaveBalance)] = data.LeaveBalances,
         };
     }
 

@@ -19,8 +19,10 @@ public sealed record CatalogEntity(
 /// </summary>
 public sealed record CatalogView(string Role, string RoleLabel, IReadOnlyList<CatalogEntity> Entities)
 {
+    /// <summary>Labels, enum labels, sensitivity notes and descriptions in the user's language (see <see cref="Localizer"/>).</summary>
     public static CatalogView For(DataSchema schema, AccessPolicy acl, UserContext ctx)
     {
+        string T(string polish) => schema.Text.L(polish, ctx);
         var entities = new List<CatalogEntity>();
         foreach (var e in schema.Entities.OrderBy(e => e.Name))
         {
@@ -31,9 +33,10 @@ public sealed record CatalogView(string Role, string RoleLabel, IReadOnlyList<Ca
                 var r = schema.Resolve(e, path)!;
                 var rule = acl.Column(ctx.Role, r);
                 if (rule == ColumnRule.Hidden) return;
-                var label = r.Hops.Count == 0 ? r.Field.Label : $"{r.Hops[^1].Relation.Label}: {r.Field.Label}";
+                var label = r.Hops.Count == 0 ? T(r.Field.Label) : $"{T(r.Hops[^1].Relation.Label)}: {T(r.Field.Label)}";
+                var values = r.Field.Values?.Select(v => new EnumValue(v.Value, T(v.Label))).ToList();
                 fields.Add(new CatalogField(path, label, r.Field.Type.ToString().ToLowerInvariant(),
-                    r.Field.Values, rule == ColumnRule.Masked, r.Field.Sensitivity));
+                    values, rule == ColumnRule.Masked, r.Field.Sensitivity is null ? null : T(r.Field.Sensitivity)));
             }
             // Own fields and fields up to two relations away (absence -> employee -> department).
             void Walk(EntityMeta entity, string prefix, int depth)
@@ -45,9 +48,9 @@ public sealed record CatalogView(string Role, string RoleLabel, IReadOnlyList<Ca
                         Walk(target, $"{prefix}{rel.Name}.", depth + 1);
             }
             Walk(e, "", 0);
-            entities.Add(new CatalogEntity(e.Name, e.Label, e.Description, e.Period is not null, fields));
+            entities.Add(new CatalogEntity(e.Name, T(e.Label), T(e.Description), e.Period is not null, fields));
         }
-        return new CatalogView(ctx.Role, acl.Role(ctx.Role)?.Label ?? ctx.Role, entities);
+        return new CatalogView(ctx.Role, T(acl.Role(ctx.Role)?.Label ?? ctx.Role), entities);
     }
 
     /// <summary>Plain-text description of the catalog for an LLM prompt.</summary>

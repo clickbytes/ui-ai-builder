@@ -51,6 +51,16 @@ Open http://localhost:5080, pick a user, and try:
 Save a draft with **Zapisz w menu**; it appears under "Moje widoki" for that user only.
 User views persist in `data/views.json` (see `viewsFile`).
 
+## Tiles: mini-apps on each user's board
+
+The start screen is **Moje kafelki / My tiles**: each user's own mini-apps. A tile watches rows (a view under
+the user's ACL), shows a face (counter, sentence, bars, countdown, list) and offers actions from a catalog
+(`sendEmail`, `decideAbsence`, `createReminder`), always with a preview and the user's confirmation.
+Emails wait 60 s in the outbox (**Cofnij / Undo**), every run is in the action log, and each tile shows its
+permission manifest and its recipe in plain language. Every user starts with tiles for their role
+(`src/Alive.Crm/starter-tiles.json`); **+ Nowy kafelek** builds one from a sentence with the copilot.
+The PL | EN switch covers the UI, labels, validator reasons and copilot answers. Contract: `docs/TILES.md`.
+
 ## Test
 
 ```bash

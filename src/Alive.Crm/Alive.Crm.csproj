@@ -4,5 +4,6 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="acl.json" LogicalName="Alive.Crm.acl.json" />
+    <EmbeddedResource Include="starter-tiles.json" LogicalName="Alive.Crm.starter-tiles.json" />
   </ItemGroup>
 </Project>

@@ -49,6 +49,7 @@ public static class CrmSeed
             (5, AbsenceTypes.Sick, -1, 3, AbsenceStatuses.Approved),
             (7, AbsenceTypes.Annual, 0, 9, AbsenceStatuses.Approved),
             (8, AbsenceTypes.Occasional, 20, 21, AbsenceStatuses.Requested),
+            (5, AbsenceTypes.Annual, 20, 24, AbsenceStatuses.Requested),
             (2, AbsenceTypes.Annual, -60, -50, AbsenceStatuses.Approved),
             (6, AbsenceTypes.Parental, -5, 30, AbsenceStatuses.Approved),
         ];
@@ -72,16 +73,28 @@ public static class CrmSeed
         foreach (var c in customers)
             d.Customers.Add(new Customer { Id = c.Id, Name = c.Name, City = c.City, Industry = c.Industry, OwnerId = c.Owner, Owner = E(c.Owner) });
 
+        // Close offsets are days from today. Owners follow the customer: 1, 2, 6 are Ewa's, 3, 4 Michał's, 5 Jan's.
+        // Deals 1 (Ewa) and 3 (Michał) keep their owners; Negotiation is reserved for 2 and 5.
         (string Title, int Customer, string Stage, decimal Value, int Close)[] deals =
         [
-            ("Dostawa regałów", 1, DealStages.Proposal, 48_000m, 20),
-            ("Abonament serwisowy", 2, DealStages.Negotiation, 120_000m, 10),
+            ("Dostawa regałów", 1, DealStages.Proposal, 48_000m, 4),
+            ("Abonament serwisowy", 2, DealStages.Negotiation, 120_000m, 2),
             ("Flota GPS", 3, DealStages.Lead, 35_000m, 45),
             ("Audyt energetyczny", 4, DealStages.Won, 62_000m, -5),
             ("Licencje roczne", 5, DealStages.Negotiation, 90_000m, 15),
             ("Wyposażenie biura", 6, DealStages.Lost, 18_000m, -12),
             ("Rozbudowa magazynu", 3, DealStages.Proposal, 210_000m, 60),
-            ("Szkolenia", 1, DealStages.Lead, 12_000m, 30),
+            ("Szkolenia", 1, DealStages.Lead, 12_000m, 6),
+            // Ewa: closing this week, and two overdue (still open, close date passed).
+            ("Serwis drukarek", 1, DealStages.Proposal, 9_000m, 7),
+            ("Dostawa lamp", 2, DealStages.Proposal, 25_000m, -3),
+            ("Modernizacja sklepu", 6, DealStages.Lead, 15_000m, -9),
+            // Michał: closing this week, and two overdue.
+            ("Wdrożenie telemetrii", 4, DealStages.Proposal, 40_000m, 3),
+            ("Przegląd floty", 3, DealStages.Lead, 22_000m, 5),
+            ("Umowa ramowa", 4, DealStages.Proposal, 75_000m, 6),
+            ("Pilotaż GPS", 3, DealStages.Lead, 8_000m, -2),
+            ("Dostawa kontenerów", 4, DealStages.Lead, 30_000m, -14),
         ];
         var did = 1;
         foreach (var x in deals)
@@ -93,6 +106,21 @@ public static class CrmSeed
                 ExpectedClose = today.AddDays(x.Close), OwnerId = customer.OwnerId, Owner = customer.Owner,
             });
         }
+
+        // One row per employee for the current year. Remaining = entitled - used - planned.
+        // Above 10 days left: Anna (14), Tomasz (12), Ewa (18), Michał (21), Barbara (11). Katarzyna sits exactly on 10.
+        (int Emp, int Entitled, int Used, int Planned)[] leave =
+        [
+            (1, 26, 8, 4), (2, 26, 15, 2), (3, 26, 17, 2), (4, 26, 9, 5), (5, 26, 14, 2),
+            (6, 26, 19, 2), (7, 26, 4, 4), (8, 26, 1, 4), (9, 26, 10, 5),
+        ];
+        var lbid = 1;
+        foreach (var l in leave)
+            d.LeaveBalances.Add(new LeaveBalance
+            {
+                Id = lbid++, EmployeeId = l.Emp, Employee = E(l.Emp), Year = today.Year,
+                EntitledDays = l.Entitled, UsedDays = l.Used, PlannedDays = l.Planned, RemainingDays = l.Entitled - l.Used - l.Planned,
+            });
 
         (int Emp, string Kind, decimal Gross)[] contracts =
         [
@@ -134,4 +162,5 @@ public sealed class CrmData
     public List<Deal> Deals { get; } = [];
     public List<Contract> Contracts { get; } = [];
     public List<Payslip> Payslips { get; } = [];
+    public List<LeaveBalance> LeaveBalances { get; } = [];
 }

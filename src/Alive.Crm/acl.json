@@ -4,6 +4,7 @@
   "roles": [
     {
       "name": "admin", "label": "Administrator",
+      "actions": { "sendEmail": "All", "decideAbsence": "All", "createReminder": "Self" },
       "grants": [
         { "entity": "departments", "read": "All", "create": "All", "update": "All" },
         { "entity": "employees", "read": "All", "create": "All", "update": "All" },
@@ -11,21 +12,25 @@
         { "entity": "customers", "read": "All", "create": "All", "update": "All" },
         { "entity": "deals", "read": "All", "create": "All", "update": "All" },
         { "entity": "contracts", "read": "All", "create": "All", "update": "All" },
-        { "entity": "payslips", "read": "All", "create": "All", "update": "All" }
+        { "entity": "payslips", "read": "All", "create": "All", "update": "All" },
+        { "entity": "leaveBalances", "read": "All" }
       ]
     },
     {
       "name": "hr", "label": "Kadry",
+      "actions": { "sendEmail": "All", "decideAbsence": "All", "createReminder": "Self" },
       "grants": [
         { "entity": "departments", "read": "All" },
         { "entity": "employees", "read": "All", "update": "All" },
         { "entity": "absences", "read": "All", "create": "All", "update": "All" },
         { "entity": "contracts", "read": "All" },
-        { "entity": "payslips", "read": "All" }
+        { "entity": "payslips", "read": "All" },
+        { "entity": "leaveBalances", "read": "All" }
       ]
     },
     {
       "name": "manager", "label": "Kierownik",
+      "actions": { "sendEmail": "Department", "decideAbsence": "Department", "createReminder": "Self" },
       "grants": [
         { "entity": "departments", "read": "All" },
         { "entity": "employees", "read": "All" },
@@ -34,11 +39,13 @@
         { "entity": "customers", "read": "Department", "create": "Department", "update": "Department" },
         { "entity": "deals", "read": "Department", "create": "Department", "update": "Department" },
         { "entity": "contracts", "read": "Self" },
-        { "entity": "payslips", "read": "Self" }
+        { "entity": "payslips", "read": "Self" },
+        { "entity": "leaveBalances", "read": "Department" }
       ]
     },
     {
       "name": "sales", "label": "Handlowiec",
+      "actions": { "sendEmail": "Self", "createReminder": "Self" },
       "grants": [
         { "entity": "departments", "read": "All" },
         { "entity": "employees", "read": "All", "columns": { "hiredOn": "Hidden" } },
@@ -46,17 +53,20 @@
         { "entity": "customers", "read": "All", "create": "Self", "update": "Self" },
         { "entity": "deals", "read": "Self", "create": "Self", "update": "Self" },
         { "entity": "contracts", "read": "Self" },
-        { "entity": "payslips", "read": "Self" }
+        { "entity": "payslips", "read": "Self" },
+        { "entity": "leaveBalances", "read": "Self" }
       ]
     },
     {
       "name": "employee", "label": "Pracownik",
+      "actions": { "createReminder": "Self" },
       "grants": [
         { "entity": "departments", "read": "All" },
         { "entity": "employees", "read": "All", "columns": { "hiredOn": "Hidden" } },
         { "entity": "absences", "read": "Self", "create": "Self" },
         { "entity": "contracts", "read": "Self" },
-        { "entity": "payslips", "read": "Self" }
+        { "entity": "payslips", "read": "Self" },
+        { "entity": "leaveBalances", "read": "Self" }
       ]
     }
   ]

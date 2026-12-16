@@ -1,10 +1,104 @@
 using Alive.Core.Metadata;
+using Alive.Core.Text;
 
 namespace Alive.Crm.Domain;
 
 /// <summary>The micro-CRM's data model as the framework sees it: what can be composed into views.</summary>
 public static class CrmModel
 {
+    /// <summary>
+    /// English versions of every Polish label, description, relation, enum value, sensitivity note and role
+    /// label of the model (keyed by the Polish text). Declared before <see cref="Schema"/>, which reads it.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> English = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        // Entities
+        ["Działy"] = "Departments",
+        ["Pracownicy"] = "Employees",
+        ["Nieobecności"] = "Absences",
+        ["Klienci"] = "Customers",
+        ["Szanse sprzedaży"] = "Deals",
+        ["Umowy"] = "Contracts",
+        ["Wypłaty"] = "Payslips",
+        ["Saldo urlopu"] = "Leave balance",
+
+        // Entity descriptions
+        ["Działy firmy."] = "Company departments.",
+        ["Pracownicy: dział, stanowisko, e-mail, data zatrudnienia."] = "Employees: department, position, e-mail, hire date.",
+        ["Urlopy i inne nieobecności z okresem od–do i statusem wniosku."] = "Leave and other absences with a from–to period and request status.",
+        ["Klienci firmy z opiekunem handlowym."] = "Company customers with their sales owner.",
+        ["Szanse sprzedaży: etap, wartość, planowane zamknięcie."] = "Sales deals: stage, value, planned close.",
+        ["Umowy pracowników i wynagrodzenie brutto."] = "Employee contracts and gross pay.",
+        ["Lista płac: miesiąc, brutto, netto."] = "Payroll list: month, gross, net.",
+        ["Saldo urlopu wypoczynkowego pracowników w bieżącym roku: należne, wykorzystane, zaplanowane i pozostałe dni."] =
+            "Annual leave balance of employees in the current year: entitled, used, planned and remaining days.",
+
+        // Fields
+        ["ID"] = "ID",
+        ["Dział"] = "Department",
+        ["Imię i nazwisko"] = "Full name",
+        ["Stanowisko"] = "Position",
+        ["E-mail"] = "E-mail",
+        ["Zatrudniony od"] = "Hired on",
+        ["Typ"] = "Type",
+        ["Od"] = "From",
+        ["Do"] = "To",
+        ["Dni"] = "Days",
+        ["Status"] = "Status",
+        ["Klient"] = "Customer",
+        ["Miasto"] = "City",
+        ["Branża"] = "Industry",
+        ["Szansa"] = "Deal",
+        ["Etap"] = "Stage",
+        ["Wartość"] = "Value",
+        ["Planowane zamknięcie"] = "Planned close",
+        ["Rodzaj"] = "Kind",
+        ["Brutto"] = "Gross",
+        ["Netto"] = "Net",
+        ["Miesiąc"] = "Month",
+        ["Rok"] = "Year",
+        ["Należne dni"] = "Entitled days",
+        ["Wykorzystane dni"] = "Used days",
+        ["Zaplanowane dni"] = "Planned days",
+        ["Pozostało dni"] = "Remaining days",
+
+        // Relations
+        ["Pracownik"] = "Employee",
+        ["Opiekun"] = "Owner",
+        ["Handlowiec"] = "Sales rep",
+
+        // Enum values
+        ["wypoczynkowy"] = "annual leave",
+        ["macierzyński"] = "maternity leave",
+        ["rodzicielski"] = "parental leave",
+        ["chorobowy"] = "sick leave",
+        ["bezpłatny"] = "unpaid leave",
+        ["okolicznościowy"] = "special occasion leave",
+        ["nieobecność"] = "absence",
+        ["wniosek"] = "request",
+        ["zatwierdzony"] = "approved",
+        ["odrzucony"] = "rejected",
+        ["kontakt"] = "lead",
+        ["oferta"] = "proposal",
+        ["negocjacje"] = "negotiation",
+        ["wygrana"] = "won",
+        ["przegrana"] = "lost",
+        ["umowa o pracę"] = "employment contract",
+        ["zlecenie"] = "mandate contract",
+        ["B2B"] = "B2B",
+
+        // Sensitivity notes (shown in refusals and the catalog)
+        ["zdrowie/rodzicielstwo, widoczne tylko dla kadr i samego zainteresowanego"] =
+            "health/parenthood, visible only to HR and the person concerned",
+        ["płace"] = "pay",
+
+        // Role labels (acl.json)
+        ["Administrator"] = "Administrator",
+        ["Kadry"] = "HR",
+        ["Kierownik"] = "Manager",
+        ["Pracownik"] = "Employee",
+    };
+
     private static FieldMeta F(string name, string label, FieldType type, string property,
         EnumValue[]? values = null, string? sensitivity = null, string? mask = null) =>
         new(name, label, type, property, values, sensitivity, mask);
@@ -147,5 +241,23 @@ public static class CrmModel
             OwnerPath = "EmployeeId",
             DepartmentPath = "Employee.DepartmentId",
         },
-    ]);
+        new EntityMeta
+        {
+            Name = "leaveBalances", Label = "Saldo urlopu",
+            Description = "Saldo urlopu wypoczynkowego pracowników w bieżącym roku: należne, wykorzystane, zaplanowane i pozostałe dni.",
+            ClrType = typeof(LeaveBalance),
+            Fields =
+            [
+                F("id", "ID", FieldType.Number, "Id"),
+                F("year", "Rok", FieldType.Number, "Year"),
+                F("entitledDays", "Należne dni", FieldType.Number, "EntitledDays"),
+                F("usedDays", "Wykorzystane dni", FieldType.Number, "UsedDays"),
+                F("plannedDays", "Zaplanowane dni", FieldType.Number, "PlannedDays"),
+                F("remainingDays", "Pozostało dni", FieldType.Number, "RemainingDays"),
+            ],
+            Relations = [new("employee", "Pracownik", "employees", "Employee")],
+            OwnerPath = "EmployeeId",
+            DepartmentPath = "Employee.DepartmentId",
+        },
+    ], new Localizer(English));
 }

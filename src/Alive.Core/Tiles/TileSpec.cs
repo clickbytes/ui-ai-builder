@@ -47,9 +47,16 @@ public sealed record TileRule
 /// </summary>
 public sealed record TileFace
 {
+    public string UnitFor(UserContext ctx) => (ctx.English ? UnitEn : null) ?? Unit ?? "";
+    public string TemplateFor(UserContext ctx) => (ctx.English ? TemplateEn : null) ?? Template ?? "";
+
     public required string Kind { get; init; }
     public string? Unit { get; init; }
+    public string? UnitEn { get; init; }
     public string? Template { get; init; }
+
+    /// <summary>English template for starter tiles; user tiles keep the user's own words.</summary>
+    public string? TemplateEn { get; init; }
     public string? DateField { get; init; }
     public string? LabelField { get; init; }
 }
@@ -61,8 +68,11 @@ public sealed record TileFace
 /// </summary>
 public sealed record TileAction
 {
+    public string LabelFor(UserContext ctx) => (ctx.English ? LabelEn : null) ?? Label;
+
     public required string Action { get; init; }
     public required string Label { get; init; }
+    public string? LabelEn { get; init; }
     public Dictionary<string, string> Params { get; init; } = [];
 }
 

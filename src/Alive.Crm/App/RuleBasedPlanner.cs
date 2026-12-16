@@ -12,7 +12,7 @@ namespace Alive.Crm.App;
 /// Deterministic keyword planner for demos and tests, with no network. It only recognises
 /// keywords; the copilot (LLM) replaces it when configured. Its output is untrusted like any other.
 /// </summary>
-public sealed partial class RuleBasedPlanner : IViewPlanner
+public sealed partial class RuleBasedPlanner : IViewPlanner, ITilePlanner
 {
     public string Name => "rules";
 
@@ -20,6 +20,7 @@ public sealed partial class RuleBasedPlanner : IViewPlanner
     {
         var t = Normalize(intent);
         var entity =
+            Has(t, "niewykorzyst", "saldo", "zostalo", "pozostal") ? "leaveBalances" :
             Has(t, "urlop", "nieobecn", "l4", "chorob", "macierz", "rodziciel") ? "absences" :
             Has(t, "wyplat", "list plac", "lista plac", "netto", "pensj") ? "payslips" :
             Has(t, "umow", "wynagrodz", "b2b", "zleceni") ? "contracts" :
@@ -50,6 +51,10 @@ public sealed partial class RuleBasedPlanner : IViewPlanner
                 if (Number().Match(t) is { Success: true } m && Has(t, "powyzej", "ponad", "wiecej niz"))
                     filters.Add(Filter("value", "gt", decimal.Parse(m.Value, CultureInfo.InvariantCulture)));
                 break;
+            case "leaveBalances":
+                if (Number().Match(t) is { Success: true } days)
+                    filters.Add(Filter("remainingDays", "gt", int.Parse(days.Value, CultureInfo.InvariantCulture)));
+                break;
             case "contracts":
                 foreach (var (key, kind) in new[] { ("b2b", "b2b"), ("zleceni", "mandate"), ("o prace", "employment") })
                     if (t.Contains(key)) filters.Add(Filter("kind", "eq", kind));
@@ -62,7 +67,7 @@ public sealed partial class RuleBasedPlanner : IViewPlanner
         var departmentPath = entity switch
         {
             "employees" => "department.name",
-            "absences" or "payslips" or "contracts" => "employee.department.name",
+            "absences" or "payslips" or "contracts" or "leaveBalances" => "employee.department.name",
             "deals" or "customers" => "owner.department.name",
             _ => null,
         };
@@ -71,6 +76,7 @@ public sealed partial class RuleBasedPlanner : IViewPlanner
         var fields = catalog.Entities.FirstOrDefault(e => e.Name == entity)?.Fields.Select(f => f.Path).ToList() ?? [];
         string[] preferred = entity switch
         {
+            "leaveBalances" => ["employee.fullName", "employee.department.name", "remainingDays", "usedDays", "plannedDays"],
             "absences" => ["employee.fullName", "employee.department.name", "type", "from", "to", "status"],
             "payslips" => ["employee.fullName", "month", "gross", "net"],
             "contracts" => ["employee.fullName", "kind", "from", "grossSalary"],
@@ -97,6 +103,58 @@ public sealed partial class RuleBasedPlanner : IViewPlanner
         else if (columns.Contains("from")) spec["sort"] = new JsonObject { ["field"] = "from", ["direction"] = "asc" };
         if (parameters is not null) spec["parameters"] = parameters;
         return Task.FromResult(JsonSerializer.SerializeToElement(spec));
+    }
+
+    /// <summary>
+    /// Wraps the keyword view into a tile: a counter face, and an action when the sentence asks for one
+    /// ("przypomnij", "mail", "wyślij" → sendEmail to the row's employee or owner; "zatwierdź" → decideAbsence).
+    /// </summary>
+    public async Task<JsonElement> PlanTileAsync(string intent, UserContext ctx, CatalogView catalog,
+        IReadOnlyList<ActionInfo> actions, CancellationToken ct = default)
+    {
+        var view = JsonNode.Parse((await PlanAsync(intent, ctx, catalog, ct)).GetRawText())!.AsObject();
+        var t = Normalize(intent);
+        var entity = view["entity"]!.GetValue<string>();
+        var columns = view["columns"]!.AsArray();
+        var tileActions = new JsonArray();
+        var icon = entity switch { "deals" or "customers" => "money", "payslips" => "money", "employees" => "people", _ => "calendar" };
+
+        var recipient = entity is "deals" or "customers" ? "owner" : "employee";
+        if (Has(t, "przypomn", "mail", "wyslij", "powiadom") && actions.Any(a => a.Name == "sendEmail"))
+        {
+            if (!columns.Any(c => c?.GetValue<string>() == $"{recipient}.id")) columns.Add($"{recipient}.id");
+            tileActions.Add(new JsonObject
+            {
+                ["action"] = "sendEmail",
+                ["label"] = "Wyślij przypomnienie",
+                ["params"] = new JsonObject
+                {
+                    ["to"] = recipient,
+                    ["subject"] = view["title"]!.GetValue<string>(),
+                    ["body"] = $"Dzień dobry {{{{{recipient}.fullName}}}},\nprzypominam: {view["title"]!.GetValue<string>().ToLowerInvariant()}.",
+                },
+            });
+            icon = "mail";
+            if (!columns.Any(c => c?.GetValue<string>() == $"{recipient}.fullName")) columns.Insert(0, $"{recipient}.fullName");
+        }
+        if (entity == "absences" && Has(t, "zatwierdz", "akceptuj") && actions.Any(a => a.Name == "decideAbsence"))
+        {
+            tileActions.Add(new JsonObject { ["action"] = "decideAbsence", ["label"] = "Zatwierdź", ["params"] = new JsonObject { ["approve"] = "true" } });
+            icon = "check";
+        }
+
+        var summary = view["component"]!.GetValue<string>() == "summary";
+        var tile = new JsonObject
+        {
+            ["title"] = view["title"]!.GetValue<string>(),
+            ["icon"] = summary ? "chart" : icon,
+            ["view"] = view,
+            ["rule"] = new JsonObject { ["minRows"] = 1 },
+            ["face"] = summary ? new JsonObject { ["kind"] = "bars" } : new JsonObject { ["kind"] = "counter" },
+            ["actions"] = tileActions,
+            ["autonomy"] = 1,
+        };
+        return JsonSerializer.SerializeToElement(tile);
     }
 
     private static JsonObject Filter(string field, string op, JsonNode? value) =>

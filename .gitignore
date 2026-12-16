@@ -2,5 +2,6 @@ bin/
 obj/
 *.user
 .vs/
-data/views.json
+data/*.json
 TestResults/
+.artifacts/

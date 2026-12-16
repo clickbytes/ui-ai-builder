@@ -1,0 +1,741 @@
+[
+  {
+    "login": "anna",
+    "tiles": [
+      {
+        "title": "Niewykorzystany urlop",
+        "titleEn": "Unused leave",
+        "icon": "mail",
+        "view": {
+          "title": "Niewykorzystany urlop",
+          "component": "table",
+          "entity": "leaveBalances",
+          "columns": [
+            "employee.id",
+            "employee.fullName",
+            "employee.email",
+            "remainingDays"
+          ],
+          "filters": [
+            {
+              "field": "remainingDays",
+              "op": "gt",
+              "value": 10
+            }
+          ],
+          "sort": {
+            "field": "remainingDays",
+            "direction": "desc"
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "sentence",
+          "template": "{{count}} osób ma ponad 10 dni urlopu do wykorzystania",
+          "unit": "osób",
+          "templateEn": "{{count}} people have more than 10 days of leave left",
+          "unitEn": "people"
+        },
+        "actions": [
+          {
+            "action": "sendEmail",
+            "label": "Wyślij przypomnienie",
+            "params": {
+              "to": "employee",
+              "subject": "Niewykorzystany urlop",
+              "body": "Dzień dobry {{employee.fullName}},\nzostało Ci {{remainingDays}} dni urlopu. Zaplanuj je proszę."
+            },
+            "labelEn": "Send a reminder"
+          }
+        ],
+        "autonomy": 1
+      },
+      {
+        "title": "Wnioski do rozpatrzenia",
+        "titleEn": "Requests to decide",
+        "icon": "check",
+        "view": {
+          "title": "Wnioski do rozpatrzenia",
+          "component": "table",
+          "entity": "absences",
+          "columns": [
+            "employee.fullName",
+            "type",
+            "from",
+            "to",
+            "days"
+          ],
+          "filters": [
+            {
+              "field": "status",
+              "op": "eq",
+              "value": "requested"
+            }
+          ],
+          "sort": {
+            "field": "from",
+            "direction": "asc"
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "counter",
+          "unit": "wniosków",
+          "unitEn": "requests"
+        },
+        "actions": [
+          {
+            "action": "decideAbsence",
+            "label": "Zatwierdź",
+            "params": {
+              "approve": "true"
+            },
+            "labelEn": "Approve"
+          },
+          {
+            "action": "decideAbsence",
+            "label": "Odrzuć",
+            "params": {
+              "approve": "false"
+            },
+            "labelEn": "Reject"
+          }
+        ],
+        "autonomy": 1
+      },
+      {
+        "title": "Nieobecności w tym miesiącu",
+        "titleEn": "Absences this month",
+        "icon": "calendar",
+        "view": {
+          "title": "Nieobecności w tym miesiącu według typu",
+          "component": "summary",
+          "entity": "absences",
+          "columns": [
+            "type"
+          ],
+          "groupBy": "type",
+          "filters": [
+            {
+              "field": "period",
+              "op": "overlaps",
+              "value": {
+                "param": "range"
+              }
+            }
+          ],
+          "parameters": {
+            "range": {
+              "type": "dateRange",
+              "label": "Okres",
+              "default": "thisMonth"
+            }
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "bars"
+        },
+        "autonomy": 0
+      }
+    ]
+  },
+  {
+    "login": "piotr",
+    "tiles": [
+      {
+        "title": "Kto dziś nieobecny w moim zespole",
+        "titleEn": "Who is off today in my team",
+        "icon": "calendar",
+        "view": {
+          "title": "Kto dziś nieobecny w moim zespole",
+          "component": "table",
+          "entity": "absences",
+          "columns": [
+            "employee.fullName",
+            "from",
+            "to"
+          ],
+          "filters": [
+            {
+              "field": "period",
+              "op": "overlaps",
+              "value": {
+                "param": "range"
+              }
+            },
+            {
+              "field": "employee.department.id",
+              "op": "eq",
+              "value": "$myDepartment"
+            }
+          ],
+          "sort": {
+            "field": "from",
+            "direction": "asc"
+          },
+          "parameters": {
+            "range": {
+              "type": "dateRange",
+              "label": "Okres",
+              "default": "today"
+            }
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "list",
+          "labelField": "employee.fullName"
+        },
+        "autonomy": 0
+      },
+      {
+        "title": "Wnioski mojego zespołu",
+        "titleEn": "My team's requests",
+        "icon": "check",
+        "view": {
+          "title": "Wnioski mojego zespołu",
+          "component": "table",
+          "entity": "absences",
+          "columns": [
+            "employee.fullName",
+            "from",
+            "to",
+            "days"
+          ],
+          "filters": [
+            {
+              "field": "status",
+              "op": "eq",
+              "value": "requested"
+            }
+          ],
+          "sort": {
+            "field": "from",
+            "direction": "asc"
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "counter",
+          "unit": "wniosków",
+          "unitEn": "requests"
+        },
+        "actions": [
+          {
+            "action": "decideAbsence",
+            "label": "Zatwierdź",
+            "params": {
+              "approve": "true"
+            },
+            "labelEn": "Approve"
+          },
+          {
+            "action": "decideAbsence",
+            "label": "Odrzuć",
+            "params": {
+              "approve": "false"
+            },
+            "labelEn": "Reject"
+          }
+        ],
+        "autonomy": 1
+      },
+      {
+        "title": "Niewykorzystany urlop w zespole",
+        "titleEn": "Unused leave in my team",
+        "icon": "mail",
+        "view": {
+          "title": "Niewykorzystany urlop w zespole",
+          "component": "table",
+          "entity": "leaveBalances",
+          "columns": [
+            "employee.id",
+            "employee.fullName",
+            "employee.email",
+            "remainingDays"
+          ],
+          "filters": [
+            {
+              "field": "remainingDays",
+              "op": "gt",
+              "value": 10
+            }
+          ],
+          "sort": {
+            "field": "remainingDays",
+            "direction": "desc"
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "sentence",
+          "template": "{{count}} osób z mojego zespołu ma ponad 10 dni urlopu",
+          "unit": "osób",
+          "templateEn": "{{count}} people in my team have more than 10 days of leave left",
+          "unitEn": "people"
+        },
+        "actions": [
+          {
+            "action": "sendEmail",
+            "label": "Wyślij przypomnienie",
+            "params": {
+              "to": "employee",
+              "subject": "Niewykorzystany urlop",
+              "body": "Dzień dobry {{employee.fullName}},\nzostało Ci {{remainingDays}} dni urlopu. Zaplanuj je proszę."
+            },
+            "labelEn": "Send a reminder"
+          }
+        ],
+        "autonomy": 1
+      }
+    ]
+  },
+  {
+    "login": "jan",
+    "tiles": [
+      {
+        "title": "Szanse zamykane do końca miesiąca",
+        "titleEn": "Deals closing by month end",
+        "icon": "money",
+        "view": {
+          "title": "Szanse zamykane do końca miesiąca",
+          "component": "table",
+          "entity": "deals",
+          "columns": [
+            "owner.id",
+            "owner.fullName",
+            "title",
+            "customer.name",
+            "stage",
+            "expectedClose"
+          ],
+          "filters": [
+            {
+              "field": "expectedClose",
+              "op": "gte",
+              "value": "$today"
+            },
+            {
+              "field": "expectedClose",
+              "op": "lte",
+              "value": "$monthEnd"
+            },
+            {
+              "field": "stage",
+              "op": "in",
+              "value": [
+                "lead",
+                "proposal",
+                "negotiation"
+              ]
+            }
+          ],
+          "sort": {
+            "field": "expectedClose",
+            "direction": "asc"
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "sentence",
+          "template": "{{count}} szans zamyka się do końca miesiąca",
+          "unit": "szans",
+          "templateEn": "{{count}} deals close by the end of the month",
+          "unitEn": "deals"
+        },
+        "actions": [
+          {
+            "action": "sendEmail",
+            "label": "Przypomnij opiekunowi",
+            "params": {
+              "to": "owner",
+              "subject": "Szansa zamykana w tym miesiącu",
+              "body": "Dzień dobry {{owner.fullName}},\nszansa „{{title}}” ma planowane zamknięcie {{expectedClose}}. Jak wygląda sprawa?"
+            },
+            "labelEn": "Remind the owner"
+          }
+        ],
+        "autonomy": 1
+      },
+      {
+        "title": "Zaległe szanse",
+        "titleEn": "Overdue deals",
+        "icon": "alert",
+        "view": {
+          "title": "Zaległe szanse",
+          "component": "table",
+          "entity": "deals",
+          "columns": [
+            "owner.id",
+            "owner.fullName",
+            "title",
+            "customer.name",
+            "stage",
+            "expectedClose"
+          ],
+          "filters": [
+            {
+              "field": "expectedClose",
+              "op": "gte",
+              "value": {
+                "param": "range"
+              }
+            },
+            {
+              "field": "expectedClose",
+              "op": "lte",
+              "value": {
+                "param": "range"
+              }
+            },
+            {
+              "field": "stage",
+              "op": "in",
+              "value": [
+                "lead",
+                "proposal",
+                "negotiation"
+              ]
+            }
+          ],
+          "sort": {
+            "field": "expectedClose",
+            "direction": "asc"
+          },
+          "parameters": {
+            "range": {
+              "type": "dateRange",
+              "label": "Okres",
+              "default": "last30Days"
+            }
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "counter",
+          "unit": "zaległych szans",
+          "unitEn": "overdue deals"
+        },
+        "actions": [
+          {
+            "action": "sendEmail",
+            "label": "Przypomnij opiekunowi",
+            "params": {
+              "to": "owner",
+              "subject": "Zaległa szansa",
+              "body": "Dzień dobry {{owner.fullName}},\nszansa „{{title}}” miała zamknięcie {{expectedClose}}. Co dalej?"
+            },
+            "labelEn": "Remind the owner"
+          }
+        ],
+        "autonomy": 1
+      }
+    ]
+  },
+  {
+    "login": "ewa",
+    "tiles": [
+      {
+        "title": "Moje szanse do zamknięcia",
+        "titleEn": "My deals to close",
+        "icon": "clock",
+        "view": {
+          "title": "Moje szanse do zamknięcia",
+          "component": "table",
+          "entity": "deals",
+          "columns": [
+            "title",
+            "customer.name",
+            "stage",
+            "expectedClose"
+          ],
+          "filters": [
+            {
+              "field": "expectedClose",
+              "op": "gte",
+              "value": "$today"
+            },
+            {
+              "field": "stage",
+              "op": "in",
+              "value": [
+                "lead",
+                "proposal",
+                "negotiation"
+              ]
+            }
+          ],
+          "sort": {
+            "field": "expectedClose",
+            "direction": "asc"
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "countdown",
+          "dateField": "expectedClose"
+        },
+        "actions": [
+          {
+            "action": "createReminder",
+            "label": "Przypomnij mi",
+            "params": {
+              "subject": "Zamknięcie szansy: {{title}}",
+              "body": "Zadzwoń do klienta {{customer.name}} w sprawie „{{title}}”.",
+              "dateField": "expectedClose"
+            },
+            "labelEn": "Remind me"
+          }
+        ],
+        "autonomy": 1
+      },
+      {
+        "title": "Mój lejek",
+        "titleEn": "My pipeline",
+        "icon": "chart",
+        "view": {
+          "title": "Mój lejek",
+          "component": "summary",
+          "entity": "deals",
+          "columns": [
+            "stage"
+          ],
+          "groupBy": "stage"
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "bars"
+        },
+        "autonomy": 0
+      }
+    ]
+  },
+  {
+    "login": "michal",
+    "tiles": [
+      {
+        "title": "Moje szanse do zamknięcia",
+        "titleEn": "My deals to close",
+        "icon": "clock",
+        "view": {
+          "title": "Moje szanse do zamknięcia",
+          "component": "table",
+          "entity": "deals",
+          "columns": [
+            "title",
+            "customer.name",
+            "stage",
+            "expectedClose"
+          ],
+          "filters": [
+            {
+              "field": "expectedClose",
+              "op": "gte",
+              "value": "$today"
+            },
+            {
+              "field": "stage",
+              "op": "in",
+              "value": [
+                "lead",
+                "proposal",
+                "negotiation"
+              ]
+            }
+          ],
+          "sort": {
+            "field": "expectedClose",
+            "direction": "asc"
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "countdown",
+          "dateField": "expectedClose"
+        },
+        "actions": [
+          {
+            "action": "createReminder",
+            "label": "Przypomnij mi",
+            "params": {
+              "subject": "Zamknięcie szansy: {{title}}",
+              "body": "Zadzwoń do klienta {{customer.name}} w sprawie „{{title}}”.",
+              "dateField": "expectedClose"
+            },
+            "labelEn": "Remind me"
+          }
+        ],
+        "autonomy": 1
+      },
+      {
+        "title": "Mój lejek",
+        "titleEn": "My pipeline",
+        "icon": "chart",
+        "view": {
+          "title": "Mój lejek",
+          "component": "summary",
+          "entity": "deals",
+          "columns": [
+            "stage"
+          ],
+          "groupBy": "stage"
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "bars"
+        },
+        "autonomy": 0
+      }
+    ]
+  },
+  {
+    "login": "marta",
+    "tiles": [
+      {
+        "title": "Dni urlopu do wykorzystania",
+        "titleEn": "Leave days left",
+        "icon": "calendar",
+        "view": {
+          "title": "Dni urlopu do wykorzystania",
+          "component": "table",
+          "entity": "leaveBalances",
+          "columns": [
+            "year",
+            "entitledDays",
+            "usedDays",
+            "plannedDays",
+            "remainingDays"
+          ]
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "list",
+          "labelField": "remainingDays"
+        },
+        "autonomy": 0
+      },
+      {
+        "title": "Moje wypłaty",
+        "titleEn": "My payslips",
+        "icon": "money",
+        "view": {
+          "title": "Moje wypłaty",
+          "component": "table",
+          "entity": "payslips",
+          "columns": [
+            "month",
+            "gross",
+            "net"
+          ],
+          "filters": [
+            {
+              "field": "employee.id",
+              "op": "eq",
+              "value": "$me"
+            }
+          ],
+          "sort": {
+            "field": "month",
+            "direction": "desc"
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "list",
+          "labelField": "month"
+        },
+        "autonomy": 0
+      }
+    ]
+  },
+  {
+    "login": "barbara",
+    "tiles": [
+      {
+        "title": "Lejek całej firmy",
+        "titleEn": "Company pipeline",
+        "icon": "chart",
+        "view": {
+          "title": "Lejek całej firmy",
+          "component": "summary",
+          "entity": "deals",
+          "columns": [
+            "stage"
+          ],
+          "groupBy": "stage"
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "bars"
+        },
+        "autonomy": 0
+      },
+      {
+        "title": "Niewykorzystany urlop w firmie",
+        "titleEn": "Unused leave in the company",
+        "icon": "people",
+        "view": {
+          "title": "Niewykorzystany urlop w firmie",
+          "component": "table",
+          "entity": "leaveBalances",
+          "columns": [
+            "employee.fullName",
+            "employee.department.name",
+            "remainingDays"
+          ],
+          "filters": [
+            {
+              "field": "remainingDays",
+              "op": "gt",
+              "value": 10
+            }
+          ],
+          "sort": {
+            "field": "remainingDays",
+            "direction": "desc"
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "counter",
+          "unit": "osób",
+          "unitEn": "people"
+        },
+        "autonomy": 0
+      }
+    ]
+  }
+]

@@ -14,7 +14,7 @@ namespace Alive.Copilot;
 /// browse. It answers with a plan as JSON; the first model of the list whose answer parses wins.
 /// As with every planner, the result is untrusted and goes through the validator.
 /// </summary>
-public sealed partial class OpenCodePlanner : IViewPlanner
+public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner
 {
     public static readonly string[] DefaultModels =
         ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/mimo-v2.6-flash-free"];
@@ -32,9 +32,15 @@ public sealed partial class OpenCodePlanner : IViewPlanner
 
     public string Name => $"opencode:{_models[0]}";
 
-    public async Task<JsonElement> PlanAsync(string intent, UserContext ctx, CatalogView catalog, CancellationToken ct = default)
+    public Task<JsonElement> PlanAsync(string intent, UserContext ctx, CatalogView catalog, CancellationToken ct = default) =>
+        RunPlanAsync(Prompt(intent, catalog, ctx.English), ClaudePlanner.PlanToSpec, ct);
+
+    public Task<JsonElement> PlanTileAsync(string intent, UserContext ctx, CatalogView catalog,
+        IReadOnlyList<ActionInfo> actions, CancellationToken ct = default) =>
+        RunPlanAsync(TilePrompt(intent, catalog, actions, ctx.English), TilePlan.ToTile, ct);
+
+    private async Task<JsonElement> RunPlanAsync(string prompt, Func<JsonObject, JsonElement> convert, CancellationToken ct)
     {
-        var prompt = Prompt(intent, catalog);
         var errors = new List<string>();
         var empty = Directory.CreateTempSubdirectory("alive-opencode-");
         try
@@ -46,7 +52,7 @@ public sealed partial class OpenCodePlanner : IViewPlanner
                 catch (TimeoutException) { errors.Add($"{model}: przekroczony czas"); continue; }
                 catch (Exception e) when (e is not OperationCanceledException) { errors.Add($"{model}: {e.Message}"); continue; }
 
-                if (TryParsePlan(output, out var plan)) return ClaudePlanner.PlanToSpec(plan!);
+                if (TryParsePlan(output, out var plan)) return convert(plan!);
                 errors.Add($"{model}: odpowiedź bez poprawnego JSON ({Tail(output)})");
             }
         }
@@ -57,13 +63,22 @@ public sealed partial class OpenCodePlanner : IViewPlanner
         throw new PlannerException("żaden model nie odpowiedział: " + string.Join(" | ", errors));
     }
 
-    public static string Prompt(string intent, CatalogView catalog) => $"""
-        {PlanPrompt.System(catalog)}
+    public static string Prompt(string intent, CatalogView catalog, bool english = false) => $"""
+        {PlanPrompt.System(catalog, english)}
 
         Answer with ONLY one JSON object (no prose, no code fence) that matches this JSON Schema:
         {catalog.JsonSchema().ToJsonString()}
 
-        User request (Polish): {intent}
+        User request: {intent}
+        """;
+
+    public static string TilePrompt(string intent, CatalogView catalog, IReadOnlyList<ActionInfo> actions, bool english = false) => $"""
+        {TilePlan.System(catalog, actions, english)}
+
+        Answer with ONLY one JSON object (no prose, no code fence) that matches this JSON Schema:
+        {TilePlan.Schema(catalog, actions).ToJsonString()}
+
+        User request: {intent}
         """;
 
     private async Task<string> RunAsync(string model, string prompt, string cwd, CancellationToken ct)

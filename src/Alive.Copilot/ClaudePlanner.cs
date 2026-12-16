@@ -13,15 +13,22 @@ namespace Alive.Copilot;
 /// sees columns the role cannot read, never writes queries or code, and its output still goes
 /// through the validator and the secure data layer.
 /// </summary>
-public sealed class ClaudePlanner(AnthropicClient client, string model = ClaudePlanner.DefaultModel) : IViewPlanner
+public sealed class ClaudePlanner(AnthropicClient client, string model = ClaudePlanner.DefaultModel) : IViewPlanner, ITilePlanner
 {
     public const string DefaultModel = "claude-opus-5-5";
 
     public string Name => $"claude:{model}";
 
-    public async Task<JsonElement> PlanAsync(string intent, UserContext ctx, CatalogView catalog, CancellationToken ct = default)
+    public Task<JsonElement> PlanAsync(string intent, UserContext ctx, CatalogView catalog, CancellationToken ct = default) =>
+        AskAsync(intent, PlanPrompt.System(catalog, ctx.English), catalog.JsonSchema(), PlanToSpec, ct);
+
+    public Task<JsonElement> PlanTileAsync(string intent, UserContext ctx, CatalogView catalog,
+        IReadOnlyList<ActionInfo> actions, CancellationToken ct = default) =>
+        AskAsync(intent, TilePlan.System(catalog, actions, ctx.English), TilePlan.Schema(catalog, actions), TilePlan.ToTile, ct);
+
+    private async Task<JsonElement> AskAsync(string intent, string system, JsonObject schema,
+        Func<JsonObject, JsonElement> convert, CancellationToken ct)
     {
-        var schema = catalog.JsonSchema();
         var request = new MessageCreateParams
         {
             Model = model,
@@ -36,7 +43,7 @@ public sealed class ClaudePlanner(AnthropicClient client, string model = ClaudeP
                     Schema = schema.ToDictionary(p => p.Key, p => JsonSerializer.SerializeToElement(p.Value)),
                 },
             },
-            System = PlanPrompt.System(catalog),
+            System = system,
             Messages = [new BetaUserMessageParam { Content = intent }],
         };
 
@@ -58,7 +65,7 @@ public sealed class ClaudePlanner(AnthropicClient client, string model = ClaudeP
         JsonObject plan;
         try { plan = JsonNode.Parse(text)?.AsObject() ?? throw new PlannerException("pusty plan"); }
         catch (JsonException e) { throw new PlannerException("copilot zwrócił niepoprawny JSON", e); }
-        return PlanToSpec(plan);
+        return convert(plan);
     }
 
     /// <summary>

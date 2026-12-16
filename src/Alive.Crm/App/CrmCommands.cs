@@ -1,5 +1,6 @@
 using Alive.Core.Access;
 using Alive.Core.Data;
+using Alive.Core.Text;
 using Alive.Crm.Data;
 using Alive.Crm.Domain;
 
@@ -19,9 +20,12 @@ public sealed class CrmCommands(SecureDataSource data, InMemoryCrmContext contex
 
     public Absence RequestAbsence(UserContext ctx, int? employeeId, string type, DateOnly from, DateOnly to)
     {
-        if (!RequestableTypes.Contains(type)) throw new BusinessRuleException($"nieznany typ nieobecności '{type}'");
-        if (to < from) throw new BusinessRuleException("data końcowa przed początkową");
-        if (to.DayNumber - from.DayNumber > 365) throw new BusinessRuleException("nieobecność dłuższa niż rok");
+        if (!RequestableTypes.Contains(type))
+            throw new BusinessRuleException(Localizer.Pick(ctx, $"nieznany typ nieobecności '{type}'", $"unknown absence type '{type}'"));
+        if (to < from)
+            throw new BusinessRuleException(Localizer.Pick(ctx, "data końcowa przed początkową", "the end date is before the start date"));
+        if (to.DayNumber - from.DayNumber > 365)
+            throw new BusinessRuleException(Localizer.Pick(ctx, "nieobecność dłuższa niż rok", "an absence longer than a year"));
         var employee = context.Employee(employeeId ?? ctx.EmployeeId);
         var absence = new Absence
         {
@@ -36,15 +40,18 @@ public sealed class CrmCommands(SecureDataSource data, InMemoryCrmContext contex
     {
         return data.Update<Absence>("absences", id, ctx, ["status"], a =>
         {
-            if (a.EmployeeId == ctx.EmployeeId) throw new BusinessRuleException("nie można rozpatrzyć własnego wniosku");
-            if (a.Status != AbsenceStatuses.Requested) throw new BusinessRuleException("wniosek został już rozpatrzony");
+            if (a.EmployeeId == ctx.EmployeeId)
+                throw new BusinessRuleException(Localizer.Pick(ctx, "nie można rozpatrzyć własnego wniosku", "you cannot decide your own request"));
+            if (a.Status != AbsenceStatuses.Requested)
+                throw new BusinessRuleException(Localizer.Pick(ctx, "wniosek został już rozpatrzony", "the request has already been decided"));
             a.Status = approve ? AbsenceStatuses.Approved : AbsenceStatuses.Rejected;
         });
     }
 
     public Customer CreateCustomer(UserContext ctx, string name, string city, string industry, int? ownerId)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 120) throw new BusinessRuleException("nazwa klienta 1–120 znaków");
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 120)
+            throw new BusinessRuleException(Localizer.Pick(ctx, "nazwa klienta 1–120 znaków", "the customer name must be 1–120 characters"));
         var owner = context.Employee(ownerId ?? ctx.EmployeeId);
         var customer = new Customer { Name = name.Trim(), City = city.Trim(), Industry = industry.Trim(), OwnerId = owner.Id, Owner = owner };
         data.Create("customers", customer, ctx);
@@ -53,7 +60,8 @@ public sealed class CrmCommands(SecureDataSource data, InMemoryCrmContext contex
 
     public Deal ChangeDealStage(UserContext ctx, int id, string stage)
     {
-        if (!DealStages.All.Contains(stage)) throw new BusinessRuleException($"nieznany etap '{stage}'");
+        if (!DealStages.All.Contains(stage))
+            throw new BusinessRuleException(Localizer.Pick(ctx, $"nieznany etap '{stage}'", $"unknown stage '{stage}'"));
         return data.Update<Deal>("deals", id, ctx, ["stage"], d => d.Stage = stage);
     }
 }

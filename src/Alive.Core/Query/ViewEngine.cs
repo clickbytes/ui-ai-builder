@@ -83,7 +83,7 @@ public sealed class ViewEngine(SecureDataSource data, TimeProvider clock)
 
         var col = Describe(q, groupBy);
         return new ViewResult(
-            [col, new ResultColumn("count", "Liczba", "number")],
+            [col, new ResultColumn("count", q.Context.English ? "Count" : "Liczba", "number")],
             summary.Select(r => new Dictionary<string, object?> { [groupBy] = r.Key, ["count"] = r.Count }).ToList());
     }
 
@@ -167,7 +167,11 @@ public sealed class ViewEngine(SecureDataSource data, TimeProvider clock)
     private ResultColumn Describe(SecureQuery q, string path)
     {
         var f = data.Schema.Resolve(q.Entity, path)!;
-        var label = f.Hops.Count == 0 ? f.Field.Label : $"{f.Hops[^1].Relation.Label}: {f.Field.Label}";
+        var text = data.Schema.Text;
+        var ctx = q.Context;
+        var label = f.Hops.Count == 0
+            ? text.L(f.Field.Label, ctx)
+            : $"{text.L(f.Hops[^1].Relation.Label, ctx)}: {text.L(f.Field.Label, ctx)}";
         return new ResultColumn(path, label, f.Field.Type.ToString().ToLowerInvariant());
     }
 

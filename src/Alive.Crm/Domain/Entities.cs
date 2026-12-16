@@ -93,5 +93,18 @@ public sealed class Payslip
     public decimal Net { get; set; }
 }
 
+/// <summary>Annual leave of an employee for one year: entitled, used, planned and remaining days.</summary>
+public sealed class LeaveBalance
+{
+    public int Id { get; set; }
+    public int EmployeeId { get; set; }
+    public Employee Employee { get; set; } = null!;
+    public int Year { get; set; }
+    public int EntitledDays { get; set; }
+    public int UsedDays { get; set; }
+    public int PlannedDays { get; set; }
+    public int RemainingDays { get; set; }
+}
+
 /// <summary>An application user: an employee with a role. Not part of the composable model.</summary>
 public sealed record AppUser(int Id, string Login, string DisplayName, string Role, int EmployeeId);

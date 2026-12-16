@@ -5,6 +5,7 @@ using Alive.Core.Data;
 using Alive.Core.Planning;
 using Alive.Core.Query;
 using Alive.Core.Specs;
+using Alive.Core.Tiles;
 using Alive.Core.Views;
 using Alive.Crm.App;
 using Microsoft.AspNetCore.Builder;
@@ -81,12 +82,17 @@ public static class AliveServer
                     await http.Response.WriteAsJsonAsync(new { error = "unauthorized", message = "nieznany użytkownik (nagłówek X-User)" });
                     return;
                 }
-                http.Items[typeof(UserContext)] = ctx;
+                var lang = http.Request.Headers["X-Lang"].FirstOrDefault() == "en" ? "en" : "pl";
+                http.Items[typeof(UserContext)] = ctx with { Language = lang };
             }
             await next();
         });
 
         MapApi(app, crm, planner, store, options);
+        var tileStore = new TileStore(options.ViewsFile is { } views
+            ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(views))!, "tiles.json")
+            : null);
+        TilesApi.Map(app.MapGroup("/api"), crm, planner as ITilePlanner ?? new RuleBasedPlanner(), tileStore, User);
         return app;
     }
 
@@ -264,6 +270,7 @@ public static class AliveServer
             SpecRejectedException r => (422, (object)new { error = "rejected", reasons = r.Reasons }),
             AccessDeniedException a => (403, new { error = "forbidden", message = a.Message }),
             NotFoundException n => (404, new { error = "not_found", message = n.Message }),
+            ConflictException c => (409, new { error = "conflict", message = c.Message }),
             BusinessRuleException b => (409, new { error = "rule", message = b.Message }),
             PlannerRefusedException r => (422, new { error = "rejected", reasons = new[] { r.Message } }),
             PlannerException p => (502, new { error = "planner", message = p.Message }),

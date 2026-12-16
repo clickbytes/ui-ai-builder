@@ -4,6 +4,8 @@ using Alive.Core.Data;
 using Alive.Core.Planning;
 using Alive.Core.Query;
 using Alive.Core.Specs;
+using Alive.Core.Tiles;
+using Alive.Crm.Actions;
 using Alive.Crm.Data;
 using Alive.Crm.Domain;
 
@@ -25,7 +27,27 @@ public sealed class CrmApp
         Validator = new SpecValidator(CrmModel.Schema, Acl);
         Engine = new ViewEngine(Data, clock);
         Commands = new CrmCommands(Data, Context);
+
+        Outbox = new Outbox(clock);
+        ActionLog = new ActionLog(clock);
+        Actions = new ActionCatalog([
+            new SendEmailAction(Data, Context, Outbox),
+            new DecideAbsenceAction(Commands, Data),
+            new CreateReminderAction(Data, Context, Outbox),
+        ]);
+        TileValidator = new TileValidator(Validator, Actions, CrmModel.Schema, Acl);
+        Tiles = new TileEngine(Data, Engine, Actions, ActionLog);
     }
+
+    public Outbox Outbox { get; }
+    public ActionLog ActionLog { get; }
+    public ActionCatalog Actions { get; }
+    public TileValidator TileValidator { get; }
+    public TileEngine Tiles { get; }
+
+    /// <summary>The actions this role may compose into tiles, as the copilot sees them.</summary>
+    public IReadOnlyList<Core.Planning.ActionInfo> ActionsFor(UserContext ctx) =>
+        Actions.For(ctx, Acl).Select(a => new Core.Planning.ActionInfo(a.Name, a.Description, Acl.ActionScope(ctx.Role, a.Name).ToString())).ToList();
 
     public TimeProvider Clock { get; }
     public DateOnly Today => DateOnly.FromDateTime(Clock.GetLocalNow().DateTime);
