@@ -1,0 +1,63 @@
+// ACL of the micro-CRM: data, not code. Read/Create/Update give the row scope
+// (None, Self, Department, All). Columns: Visible, Masked (masked except on the user's own rows), Hidden.
+{
+  "roles": [
+    {
+      "name": "admin", "label": "Administrator",
+      "grants": [
+        { "entity": "departments", "read": "All", "create": "All", "update": "All" },
+        { "entity": "employees", "read": "All", "create": "All", "update": "All" },
+        { "entity": "absences", "read": "All", "create": "All", "update": "All" },
+        { "entity": "customers", "read": "All", "create": "All", "update": "All" },
+        { "entity": "deals", "read": "All", "create": "All", "update": "All" },
+        { "entity": "contracts", "read": "All", "create": "All", "update": "All" },
+        { "entity": "payslips", "read": "All", "create": "All", "update": "All" }
+      ]
+    },
+    {
+      "name": "hr", "label": "Kadry",
+      "grants": [
+        { "entity": "departments", "read": "All" },
+        { "entity": "employees", "read": "All", "update": "All" },
+        { "entity": "absences", "read": "All", "create": "All", "update": "All" },
+        { "entity": "contracts", "read": "All" },
+        { "entity": "payslips", "read": "All" }
+      ]
+    },
+    {
+      "name": "manager", "label": "Kierownik",
+      "grants": [
+        { "entity": "departments", "read": "All" },
+        { "entity": "employees", "read": "All" },
+        { "entity": "absences", "read": "Department", "create": "Self", "update": "Department",
+          "columns": { "type": "Masked" } },
+        { "entity": "customers", "read": "Department", "create": "Department", "update": "Department" },
+        { "entity": "deals", "read": "Department", "create": "Department", "update": "Department" },
+        { "entity": "contracts", "read": "Self" },
+        { "entity": "payslips", "read": "Self" }
+      ]
+    },
+    {
+      "name": "sales", "label": "Handlowiec",
+      "grants": [
+        { "entity": "departments", "read": "All" },
+        { "entity": "employees", "read": "All", "columns": { "hiredOn": "Hidden" } },
+        { "entity": "absences", "read": "Self", "create": "Self" },
+        { "entity": "customers", "read": "All", "create": "Self", "update": "Self" },
+        { "entity": "deals", "read": "Self", "create": "Self", "update": "Self" },
+        { "entity": "contracts", "read": "Self" },
+        { "entity": "payslips", "read": "Self" }
+      ]
+    },
+    {
+      "name": "employee", "label": "Pracownik",
+      "grants": [
+        { "entity": "departments", "read": "All" },
+        { "entity": "employees", "read": "All", "columns": { "hiredOn": "Hidden" } },
+        { "entity": "absences", "read": "Self", "create": "Self" },
+        { "entity": "contracts", "read": "Self" },
+        { "entity": "payslips", "read": "Self" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Alive.Copilot/Alive.Copilot.csproj" />
+    <Project Path="src/Alive.Core/Alive.Core.csproj" />
+    <Project Path="src/Alive.Crm/Alive.Crm.csproj" />
+    <Project Path="src/Alive.Launcher/Alive.Launcher.csproj" />
+    <Project Path="src/Alive.Server/Alive.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Alive.Tests/Alive.Tests.csproj" />
+  </Folder>
+</Solution>

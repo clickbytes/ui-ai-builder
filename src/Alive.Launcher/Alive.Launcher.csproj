@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Alive</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Alive.Server\Alive.Server.csproj" />
+  </ItemGroup>
+  <!-- Frontends are static folders copied next to the executable; the launcher lists them. -->
+  <ItemGroup>
+    <None Include="..\..\frontends\**\*" LinkBase="frontends" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

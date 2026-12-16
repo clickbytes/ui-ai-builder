@@ -1,0 +1,97 @@
+namespace Alive.Crm.Domain;
+
+// Plain entities of the micro-CRM. Enum-like fields are strings (like text columns in a
+// database), with their allowed values listed in the metadata and in the constants below.
+
+public sealed class Department
+{
+    public int Id { get; set; }
+    public required string Name { get; set; }
+}
+
+public sealed class Employee
+{
+    public int Id { get; set; }
+    public required string FullName { get; set; }
+    public int DepartmentId { get; set; }
+    public Department Department { get; set; } = null!;
+    public required string Position { get; set; }
+    public required string Email { get; set; }
+    public DateOnly HiredOn { get; set; }
+}
+
+public static class AbsenceTypes
+{
+    public const string Annual = "annual", Maternity = "maternity", Parental = "parental",
+        Sick = "sick", Unpaid = "unpaid", Occasional = "occasional", Masked = "absence";
+}
+
+public static class AbsenceStatuses
+{
+    public const string Requested = "requested", Approved = "approved", Rejected = "rejected";
+}
+
+public sealed class Absence
+{
+    public int Id { get; set; }
+    public int EmployeeId { get; set; }
+    public Employee Employee { get; set; } = null!;
+    public required string Type { get; set; }
+    public DateOnly From { get; set; }
+    public DateOnly To { get; set; }
+    public int Days { get; set; }
+    public string Status { get; set; } = AbsenceStatuses.Requested;
+}
+
+public sealed class Customer
+{
+    public int Id { get; set; }
+    public required string Name { get; set; }
+    public required string City { get; set; }
+    public required string Industry { get; set; }
+    public int OwnerId { get; set; }
+    public Employee Owner { get; set; } = null!;
+}
+
+public static class DealStages
+{
+    public const string Lead = "lead", Proposal = "proposal", Negotiation = "negotiation", Won = "won", Lost = "lost";
+    public static readonly string[] All = [Lead, Proposal, Negotiation, Won, Lost];
+}
+
+public sealed class Deal
+{
+    public int Id { get; set; }
+    public required string Title { get; set; }
+    public int CustomerId { get; set; }
+    public Customer Customer { get; set; } = null!;
+    public required string Stage { get; set; }
+    public decimal Value { get; set; }
+    public DateOnly ExpectedClose { get; set; }
+    public int OwnerId { get; set; }
+    public Employee Owner { get; set; } = null!;
+}
+
+public sealed class Contract
+{
+    public int Id { get; set; }
+    public int EmployeeId { get; set; }
+    public Employee Employee { get; set; } = null!;
+    public required string Kind { get; set; }
+    public DateOnly From { get; set; }
+    public DateOnly? To { get; set; }
+    public decimal GrossSalary { get; set; }
+}
+
+public sealed class Payslip
+{
+    public int Id { get; set; }
+    public int EmployeeId { get; set; }
+    public Employee Employee { get; set; } = null!;
+    public DateOnly Month { get; set; }
+    public decimal Gross { get; set; }
+    public decimal Net { get; set; }
+}
+
+/// <summary>An application user: an employee with a role. Not part of the composable model.</summary>
+public sealed record AppUser(int Id, string Login, string DisplayName, string Role, int EmployeeId);
