@@ -434,7 +434,7 @@
       "screen": "customers"
     }
   },
-{
+  {
     "title": "Zmiana adresu",
     "titleEn": "Change of address",
     "icon": "edit",
@@ -575,6 +575,259 @@
     "anchor": {
       "target": "screen.row.action",
       "screen": "customers"
+    }
+  },
+  {
+    "title": "Nowy kontakt",
+    "titleEn": "New contact",
+    "icon": "people",
+    "mode": "create",
+    "root": {
+      "entity": "contacts"
+    },
+    "sections": [
+      {
+        "id": "main",
+        "title": "Kontakt",
+        "titleEn": "Contact",
+        "part": "root",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "customerId",
+            "label": "Klient",
+            "labelEn": "Customer",
+            "requiredWhen": {
+              "lit": true
+            }
+          },
+          {
+            "field": "fullName",
+            "requiredWhen": {
+              "lit": true
+            }
+          },
+          {
+            "field": "role",
+            "default": {
+              "lit": "user"
+            },
+            "requiredWhen": {
+              "lit": true
+            }
+          },
+          {
+            "field": "email",
+            "validate": [
+              {
+                "rule": "email"
+              }
+            ]
+          },
+          {
+            "field": "phone",
+            "validate": [
+              {
+                "rule": "phone"
+              }
+            ]
+          },
+          {
+            "field": "isPrimary",
+            "default": {
+              "lit": false
+            }
+          }
+        ]
+      }
+    ],
+    "anchor": {
+      "target": "screen.ribbon",
+      "screen": "customers",
+      "selection": "none"
+    }
+  },
+  {
+    "title": "Adres alternatywny",
+    "titleEn": "Alternative address",
+    "icon": "edit",
+    "mode": "edit",
+    "root": {
+      "entity": "customers",
+      "pick": true
+    },
+    "parts": [
+      {
+        "name": "alt",
+        "via": "addresses",
+        "kind": "one",
+        "pick": {
+          "field": "kind",
+          "value": "alternative"
+        },
+        "create": true
+      }
+    ],
+    "sections": [
+      {
+        "id": "customer",
+        "title": "Klient",
+        "titleEn": "Customer",
+        "part": "root",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "name",
+            "readOnly": true
+          },
+          {
+            "field": "city",
+            "readOnly": true
+          }
+        ]
+      },
+      {
+        "id": "alt",
+        "title": "Adres alternatywny",
+        "titleEn": "Alternative address",
+        "part": "alt",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "street",
+            "requiredWhen": {
+              "lit": true
+            }
+          },
+          {
+            "field": "postalCode",
+            "requiredWhen": {
+              "lit": true
+            },
+            "validate": [
+              {
+                "rule": "postalCodePL"
+              }
+            ]
+          },
+          {
+            "field": "city",
+            "requiredWhen": {
+              "lit": true
+            }
+          },
+          {
+            "field": "country",
+            "default": {
+              "lit": "Polska"
+            }
+          }
+        ]
+      }
+    ],
+    "anchor": {
+      "target": "screen.ribbon",
+      "screen": "customers",
+      "selection": "none"
+    }
+  },
+  {
+    "title": "Zgłoś urlop",
+    "titleEn": "Request leave",
+    "icon": "calendar",
+    "mode": "create",
+    "root": {
+      "entity": "absences"
+    },
+    "sections": [
+      {
+        "id": "main",
+        "title": "Urlop",
+        "titleEn": "Leave",
+        "part": "root",
+        "columns": 2,
+        "fields": [
+          {
+            "field": "employeeId",
+            "label": "Pracownik (puste = ja)",
+            "labelEn": "Employee (empty = me)"
+          },
+          {
+            "field": "type",
+            "default": {
+              "lit": "annual"
+            },
+            "requiredWhen": {
+              "lit": true
+            }
+          },
+          {
+            "field": "from",
+            "requiredWhen": {
+              "lit": true
+            }
+          },
+          {
+            "field": "to",
+            "requiredWhen": {
+              "lit": true
+            },
+            "validate": [
+              {
+                "expr": {
+                  "op": "matches",
+                  "rule": "dateOrder",
+                  "args": [
+                    {
+                      "ref": "root.from"
+                    },
+                    {
+                      "ref": "root.to"
+                    }
+                  ]
+                },
+                "message": "Koniec przed początkiem",
+                "messageEn": "The end is before the start"
+              }
+            ]
+          },
+          {
+            "field": "days",
+            "compute": {
+              "op": "coalesce",
+              "args": [
+                {
+                  "op": "daysBetween",
+                  "args": [
+                    {
+                      "ref": "root.from"
+                    },
+                    {
+                      "op": "addDays",
+                      "args": [
+                        {
+                          "ref": "root.to"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "anchor": {
+      "target": "screen.ribbon",
+      "screen": "my-absences",
+      "selection": "none"
     }
   }
 ]

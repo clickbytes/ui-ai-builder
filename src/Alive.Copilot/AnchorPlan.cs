@@ -122,7 +122,8 @@ public static class AnchorPlan
                 view["component"] = "table";
                 view.Remove("groupBy");
                 if (screenView["parameters"] is JsonObject { Count: > 0 } parameters) view["parameters"] = parameters.DeepClone();
-                tile["autonomy"] = 0;
+                // A banner only shows; a ribbon dialog over the list may also act on its rows.
+                if (!place.Dialog) tile["autonomy"] = 0;
                 break;
 
             case AnchorTargets.Menu:
@@ -207,6 +208,21 @@ public static class AnchorPlan
                 """,
             _ => "",
         };
+        if (place.Dialog)
+            // The banner, row and selection rules are reused for the ribbon's shapes; the model must speak of a ribbon button.
+            rule = rule.Replace("This is a BANNER tile above the list", "This is a RIBBON BUTTON over the list")
+                .Replace("a mini-tile that counts the rows of the same list,", "a report over the rows of the same list,")
+                .Replace("- Face: a counter (unit: what is counted, in both languages) or a sentence. No actions.",
+                    "- Face: a counter, a sentence, bars or a list. Actions are optional (for example a reminder e-mail).")
+                + """
+
+                The item opens as a DIALOG from a button on the screen's RIBBON (the command bar above the list), like a
+                command of a CRM ribbon. The title is the button's label: short, 1 to 4 words, a verb or a noun
+                ("Leave balance", "Remind owners"). The dialog shows the rows of the sensor and offers its actions.
+                Never call the place a banner, a panel or a toolbar in a refusal: it is "this ribbon button". If the request asks to
+                CREATE or EDIT records (add a contact, an address, a leave), refuse briefly and say that a FORM on the ribbon does that.
+                """;
+        if (place.Dialog) header = header.Replace("PLACE: " + place.Target, "PLACE: screen.ribbon (a dialog button)");
         return header + "\n" + rule;
     }
 

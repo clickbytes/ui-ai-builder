@@ -41,6 +41,7 @@ An anchor target = a **place** (screen + slot) × a **kind of output**. The appl
 | `screen.{id}.column.{field}` | a badge in each cell of a column | the row's visible values | a **badge rule**: conditions → colour + short text | at *Close date*: red "overdue" when before today and not won |
 | `screen.{id}.selection` | toolbar when rows are ticked | the chosen `$rows` | a one-off action, nothing saved unless asked | tick 4 people → "invite them to training" |
 | `menu.{section}` | a new menu item | the section | a saved view (today's live views) | "my overdue deals" |
+| `screen.{id}.ribbon` | a button on the screen's command bar that opens a **dialog** | its selection rule: none, one ticked row (`$row`) or the ticked rows (`$rows`) | a dialog tile (rows + actions) or a form (create with no row, edit for one row) | on *Employees*, one row ticked: "leave balance" with a reminder |
 
 Rules that follow from the research:
 1. **Context is bound by the server, not trusted from the client.** The client says "row 42 of screen
@@ -78,6 +79,35 @@ Rules that follow from the research:
    it, **Odrzuć / Discard** removes it. No separate preview screen.
 5. **The manifest names the place**: "lives on *Employees*, in each row; reads only that row's absences;
    may email that person after your confirmation".
+
+## The ribbon: dialogs on a command bar (Dynamics-style)
+
+Iteration of 2026-12-16. Dynamics 365 puts commands on a **command bar** (formerly the ribbon) above a grid or a
+record; each command has **enable rules** (e.g. "exactly one record selected") and display rules, and often opens a
+dialog (a custom page as a dialog, or the old process *Dialogs*). Alive takes the same shape, built by the user:
+
+1. **Every built-in screen has a ribbon** under its title, in groups: *New* (create forms), *Record* (one ticked row:
+   ribbon dialogs and edit forms), *Selected* (ticked rows), *View* (dialogs over the whole list, Refresh). The
+   list shows checkboxes whenever a button needs ticked rows, like a Dynamics grid.
+2. **A button's enable rule is its selection rule** (`Anchor.Selection`: `none`, `single`, `multiple`) plus its
+   "shows when" conditions, which every ticked row must meet. A disabled button says why ("tick exactly one row").
+3. **The selection rule fixes the shape** (`AnchorTargets.Shape`): `none` is built like a banner tile over the
+   screen's list (it may act on those rows), `single` like a row panel bound to `$row`, `multiple` like a selection
+   action over `$rows`. The copilot gets that shape and is told it builds a dialog; the validator applies the
+   shape's rules. A form on the ribbon is `none` (create) or `single` (edit).
+4. **The dialog is the tile dialog** (data, permissions, recipe, history) run for the ticked rows: the server binds
+   them again under the user's ACL (404 for a row the user cannot see or one outside "shows when"), so a button
+   never acts on rows the user did not tick.
+5. **Build mode** adds ✨ *New dialog* at the end of the ribbon: the wand asks *when* the button is enabled and
+   *what* it opens (a dialog with data and actions, or a form). A tile draft appears on the ribbon as a dashed
+   button and its dialog opens at once, on the ticked rows or, without ticks, on the first rows of the list.
+6. Limits: 8 buttons and 8 forms per screen ribbon; a dialog binds at most 50 ticked rows.
+7. **The wand listens first** (2026-12-17, docs/DIALOGS-PLAN.md): on the ribbon it starts with "let the copilot
+   decide": words that change data (add, new, edit, request) try a form first, others a dialog; a refusal tries the
+   other kind once, then shows the reasons with buttons for another kind or selection rule. "Here you can" lists
+   what the role may read, add, change and do around the screen (`capabilities` of `GET .../anchors`); suggestions
+   come from the model ("dodaj kontakt z wyszukaniem: klienta", "znajdź klienta i dodaj adres"). The ribbon dialog
+   prompt never calls the place a banner.
 
 ## Contract changes (small, on top of tiles)
 
@@ -120,13 +150,15 @@ C# types: `src/Alive.Core/Anchors/Contract.cs`; `TileSpec.Anchor`, `TileSpec.Bad
 
 | Call | Body | Answer |
 |---|---|---|
-| `GET /api/screens/{id}/anchors` | | `{ slots:[{target, field?, suggestions:[...]}], banner:[TileCard], columns:{ "<field>": [{tileId, title, badges:[{rowId, tone, text}]}] }, rowDetails:[{tileId, title, icon, showWhen, rows:[rowId]}], rowActions:[{tileId, title, label, showWhen, rows:[rowId]}], selectionActions:[{tileId, title, label}] }` badges and `rows` are for the screen's default run (no `?args=`). `rows` = the screen rows the item applies to: all of them without `showWhen`, else those where every condition holds (conditions are filters on columns of the screen's view, max 3) |
+| `GET /api/screens/{id}/anchors` | | `{ slots:[{target, field?, suggestions:[...]}], banner:[TileCard], columns:{ "<field>": [{tileId, title, badges:[{rowId, tone, text}]}] }, rowDetails:[{tileId, title, icon, showWhen, rows:[rowId]}], rowActions:[{tileId, title, label, showWhen, rows:[rowId]}], selectionActions:[{tileId, title, label}], ribbon:[{kind:"tile"|"form", tileId|formId, title, icon, selection, state, dialog:"view"|"action"|"form", mode?, rows:[rowId]|null}] }` badges and `rows` are for the screen's default run (no `?args=`). `rows` = the screen rows the item applies to: all of them without `showWhen`, else those where every condition holds (conditions are filters on columns of the screen's view, max 3) |
 | `POST /api/screens/{id}/anchors/badges` | `{args?}` | `{ columns:{...} }` as above, for a re-run with date args |
 | `POST /api/screens/{id}/rows/{rowId}/anchors/{tileId}/run` | `{args?}` | tile detail as `GET /api/tiles/{id}` (sensor bound to the row; 404 when the row is not visible or not in the item's `showWhen`) |
 | `POST /api/screens/{id}/rows/{rowId}/anchors/{tileId}/actions/{index}/preview` / `execute` | `{rowIds?}` | as for tiles; for row actions rowIds defaults to the anchored row |
-| `POST /api/copilot/anchor` | `{intent, anchor:{target, screen, field?, rowId?, rowIds?, section?}}` (menu: `section`, kept as the item's section) | draft: `{tile:{id,title,state:"draft",...}, spec, preview}`; `preview` by target: row detail = tile detail; column = `{badges:[...]}` over the screen rows; row action = `{effects:[...]}` for the row; banner = TileCard; 422 `{reasons}` |
+| `POST /api/copilot/anchor` | `{intent, anchor:{target, screen, field?, rowId?, rowIds?, section?, selection?}}` (ribbon: `selection`; the answer adds `selected`, the rows the draft was previewed on) (menu: `section`, kept as the item's section) | draft: `{tile:{id,title,state:"draft",...}, spec, preview}`; `preview` by target: row detail = tile detail; column = `{badges:[...]}` over the screen rows; row action = `{effects:[...]}` for the row; banner = TileCard; 422 `{reasons}` |
 | `POST /api/tiles/{id}/save`, `DELETE /api/tiles/{id}` | | as for tiles (anchored tiles are tiles) |
 | `POST /api/screens/{id}/selection/preview` / `/selection/execute` | `{tileId, rowIds}` (1–50 visible rows) | action 0 of a saved or draft `screen.selection` tile on this screen, over the ticked rows its sensor reads (`$rows`); execute of a draft removes it |
+| `POST /api/screens/{id}/ribbon/{tileId}/run` | `{selected:[rowId], args?}` | tile detail as `GET /api/tiles/{id}`, run with the ticked rows bound per the button's selection rule (409 when the count does not fit, 404 for a row not visible or not in `showWhen`); drafts run too |
+| `POST /api/screens/{id}/ribbon/{tileId}/actions/{index}/preview` / `execute` | `{selected, rowIds?, args?}` | as for tiles; `rowIds` = the dialog's rows to act on (default: all the sensor reads); execute needs a saved button |
 | `GET /api/menu/anchors` | | `{ slots:[{target:"menu", suggestions}], items:[{tileId, title, icon, section}] }`; `section` = the item's `anchor.field`, the menu group (1–40 chars, max 3 per section); opening an item is `GET /api/tiles/{id}` |
 
 TileCard = an element of `GET /api/tiles`. Anchored tiles do **not** appear on the board (`GET /api/tiles` lists

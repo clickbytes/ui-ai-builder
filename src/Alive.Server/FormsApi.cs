@@ -26,7 +26,7 @@ internal static class FormsApi
     }
     public sealed record SaveFormRequest(string? Title);
 
-    public static Action<UserContext> Map(RouteGroupBuilder api, CrmApp crm, FormStore store, Func<HttpContext, UserContext> user)
+    public static Action<UserContext> Map(RouteGroupBuilder api, CrmApp crm, FormStore store, QuickForms quick, Func<HttpContext, UserContext> user)
     {
         var seeded = new HashSet<int>();
         var seedLock = new object();
@@ -50,7 +50,8 @@ internal static class FormsApi
             return crm.Context.Find(entity.ClrType, rowId) is { } row && crm.Data.Allows(entity.Name, Operation.Update, row, ctx);
         }
 
-        SavedForm Owned(int id, UserContext ctx) => store.Find(id, ctx) ?? throw new NotFoundException($"form {id}");
+        // Quick-create forms (RecordsApi) are served like stored ones but are never listed, saved again or deleted.
+        SavedForm Owned(int id, UserContext ctx) => quick.Find(id, ctx) ?? store.Find(id, ctx) ?? throw new NotFoundException($"form {id}");
         JsonObject Values(FormRequest body) => body.Object ?? throw new BadHttpRequestException("values must be an object");
 
         object Summary(SavedForm f, UserContext ctx) => new
@@ -89,6 +90,16 @@ internal static class FormsApi
         {
             var ctx = user(http);
             var f = Owned(id, ctx);
+            // A form that picks its record (root.pick) opened without one: the dialog asks for it first (no values yet).
+            if (f.Spec.Root.Pick && rowId is null)
+            {
+                var root = crm.Data.Schema.Get(f.Spec.Root.Entity);
+                return Results.Ok(new
+                {
+                    id = f.Id, state = f.State.ToString().ToLowerInvariant(), form = crm.Forms.Check(f.Spec, ctx).Filtered,
+                    pick = new { entity = root.Name, label = crm.Data.Schema.Text.L(root.Label, ctx) },
+                });
+            }
             var load = crm.Forms.Load(f.Spec, rowId, ctx);
             return Results.Ok(new
             {
@@ -127,7 +138,7 @@ internal static class FormsApi
                 throw new ConflictException(TilesApi.Pick(ctx, "najpierw dodaj formularz", "add the form first"));
             var (result, rootId) = crm.Forms.Submit(f.Spec, body.RowId, Values(body), ctx);
             var notes = await crm.Forms.AfterSave(f.Spec, rootId, ctx, ct);
-            store.Used(f.Id, ctx);
+            if (quick.Find(f.Id, ctx) is null) store.Used(f.Id, ctx);
             return Results.Ok(new { diff = result.Diff, rootId, notes });
         }));
 

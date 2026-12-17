@@ -4,6 +4,7 @@ import { t } from './i18n.js';
 import { catalogValues } from './catalog.js';
 import { tableView, summaryView } from './table.js';
 import { attachScreen, selectionFor, onBuildModeChange } from './anchors-wand.js';
+import { openRecord } from './record.js';
 import './anchors-render.js'; // registers the in-place renderers (badges, row panels, banner, drafts)
 
 const main = () => document.getElementById('main');
@@ -33,10 +34,31 @@ function showScreen(refresh) {
   });
   screen.panel = panel;
   main().replaceChildren(panel);
+  if (data.spec.component !== 'summary') recordLinks(panel, data.spec.entity);
   attachScreen({
     screenId: id, title: data.spec.title, root: panel, result: data.result, refresh,
     rerender: () => showScreen(false),
   });
+}
+
+// Each row of a built-in table opens its record card: a link at the end of the first data cell, and a double-click.
+// Clicks on controls (checkbox, pills, row menu, buttons) keep their own meaning.
+function recordLinks(root, entity) {
+  if (!entity) return;
+  for (const tr of root.querySelectorAll('tbody tr[data-row]')) {
+    const id = tr.dataset.row;
+    const cell = [...tr.cells].find((td) => !td.classList.contains('check'));
+    if (cell) {
+      cell.append(h('button', {
+        type: 'button', class: 'record-link', 'aria-label': t('record.open'), title: t('record.open'),
+        onclick: (ev) => { ev.stopPropagation(); openRecord(entity, id); },
+      }, '↗'));
+    }
+    tr.addEventListener('dblclick', (ev) => {
+      if (ev.target.closest('button, input, select, textarea, a, .anchor-cell, .anchor-pill')) return;
+      openRecord(entity, id);
+    });
+  }
 }
 
 // The "Build here" switch changes the checkboxes of the shown table: re-render it from memory.

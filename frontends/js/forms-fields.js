@@ -3,10 +3,15 @@
 // the DOM as text (h() uses textContent). Used by forms-dialog.js.
 import { h } from './core.js';
 import { t } from './i18n.js';
+import { lookupInput } from './lookup.js';
 
 export const TYPES = ['text', 'number', 'date', 'enum', 'bool'];
 
 let seq = 0;
+const lookups = new WeakMap(); // the wrapper element of a lookup field -> its lookupInput control
+
+/** Whether an input made by makeInput is a lookup (its value is a row id: an integer). */
+export const isLookup = (input) => lookups.has(input);
 
 /** The key of a field in errors, suggestions and warnings: "contact.email" or "addresses[1].city". */
 export function pathOf(part, field, index = null) {
@@ -22,8 +27,10 @@ export function splitPath(path) {
 
 export const isEmptyValue = (v) => v == null || v === '' || (Array.isArray(v) && v.length === 0);
 
-/** The JSON value an input holds (null for an empty text, date, enum or number). */
+/** The JSON value an input holds (null for an empty text, date, enum or number; the chosen id for a lookup). */
 export function fromInput(type, input) {
+  const ctl = lookups.get(input);
+  if (ctl) return ctl.getValue();
   if (type === 'bool') return input.checked;
   const raw = input.value;
   if (raw === '') return null;
@@ -34,8 +41,13 @@ export function fromInput(type, input) {
   return raw;
 }
 
-/** Writes a JSON value into an input (null = empty). */
+/** Writes a JSON value into an input (null = empty). A lookup shows the label of the id (one request). */
 export function toInput(type, input, value) {
+  const ctl = lookups.get(input);
+  if (ctl) {
+    ctl.setValue(value ?? null);
+    return;
+  }
   if (type === 'bool') {
     input.checked = value === true;
     return;
@@ -50,9 +62,15 @@ export function typeOf(fstate) {
 
 /**
  * The input element for a field. onInput() runs on every user change. Enum options come from
- * fstate.values [{value, label}]. Returns the element; read and write it with fromInput / toInput.
+ * fstate.values [{value, label}]. A foreign key (fstate.lookup = entity) is a lookup box holding the int id.
+ * Returns the element; read and write it with fromInput / toInput, lock it with lockInput, focus it with focusInput.
  */
 export function makeInput(type, fstate, id, onInput) {
+  if (type === 'number' && fstate?.lookup) {
+    const ctl = lookupInput({ entity: String(fstate.lookup), id, onChange: () => onInput() });
+    lookups.set(ctl.el, ctl);
+    return ctl.el;
+  }
   if (type === 'bool') return h('input', { type: 'checkbox', id, onchange: onInput });
   if (type === 'enum') {
     const options = (Array.isArray(fstate?.values) ? fstate.values : []).map((o) =>
@@ -93,9 +111,30 @@ export function setMsg(el, text, tone) {
  * locked = readOnly, masked or computed: the input is disabled and shows why.
  */
 export function lockInput(input, locked, reason) {
-  input.disabled = !!locked;
+  const ctl = lookups.get(input);
+  if (ctl) ctl.setDisabled(!!locked);
+  else input.disabled = !!locked;
   if (locked && reason) input.title = String(reason);
   else input.removeAttribute('title');
+}
+
+/** True when the field is disabled (locked); a lookup's text box carries the state. */
+export function isDisabled(input) {
+  const ctl = lookups.get(input);
+  return !!(ctl ? ctl.input?.disabled : input.disabled);
+}
+
+/** Focuses an input (a lookup opens its list too). */
+export function focusInput(input) {
+  const ctl = lookups.get(input);
+  if (ctl) ctl.focus();
+  else input.focus?.();
+}
+
+/** Sets the accessible name of an input (on the text box of a lookup). */
+export function setAriaLabel(input, text) {
+  const ctl = lookups.get(input);
+  (ctl ? ctl.input : input)?.setAttribute('aria-label', text);
 }
 
 /** The suggestion strip of one field: "sugestia AI" with accept (✓) and reject (✕). */

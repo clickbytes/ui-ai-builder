@@ -8,9 +8,11 @@ import { openTileDialog, refreshOpenTileDialog } from './tiles-dialog.js';
 import { openCompose } from './tiles-compose.js';
 import { renderOutbox, renderLog, stopSideTimers } from './tiles-side.js';
 import { openScreen, openView, showError } from './screens.js';
+import { closeRecord } from './record.js';
 
 const state = {
   users: [],
+  setup: null, // set while a prerequisite is missing: the application is blocked
   current: null, // {kind: 'board'|'outbox'|'log'|'screen'|'view', id}
 };
 
@@ -24,16 +26,61 @@ async function init() {
   for (const btn of document.querySelectorAll('[data-lang]')) {
     btn.addEventListener('click', () => setLang(btn.dataset.lang));
   }
-  state.users = await api('GET', '/api/users');
+  const setup = await api('GET', '/api/setup');
+  if (!setup.ready) { showSetup(setup); return; }
+  await start();
+}
+
+// Blocks the whole UI until the server finds the tool it needs.
+function showSetup(setup, retried) {
+  state.setup = setup;
+  document.body.classList.add('setup-blocked');
+  const vars = { tool: setup.tool };
+  const retry = h('button', {
+    type: 'button', class: 'primary',
+    onclick: async () => {
+      retry.disabled = true;
+      try {
+        const now = await api('GET', '/api/setup');
+        if (!now.ready) { showSetup(now, true); return; }
+        state.setup = null;
+        document.body.classList.remove('setup-blocked');
+        main().replaceChildren();
+        await start();
+      } catch (e) { showError(e); retry.disabled = false; }
+    },
+  }, t('setup.retry'));
+  main().replaceChildren(h('div', { class: 'card setup-card', role: 'alert' },
+    h('h2', {}, t('setup.title', vars)),
+    h('p', {}, t('setup.text', vars)),
+    h('p', {}, t('setup.how')),
+    h('pre', {}, setup.install),
+    h('p', {}, h('a', { href: setup.url, target: '_blank', rel: 'noopener noreferrer' }, t('setup.docs'))),
+    retried ? h('div', { class: 'notice error' }, t('setup.still', vars)) : null,
+    retry));
+}
+
+async function start() {
+  await loadUsers();
   if (!state.users.some((u) => u.login === session.login)) session.login = state.users[0]?.login ?? null;
   const picker = document.getElementById('user-picker');
-  picker.replaceChildren(...state.users.map((u) => h('option', { value: u.login }, u.displayName)));
-  picker.value = session.login;
+  paintUsers();
   picker.addEventListener('change', () => switchUser(picker.value));
   await switchUser(session.login);
 }
 
+async function loadUsers() {
+  state.users = await api('GET', '/api/users');
+}
+
+function paintUsers() {
+  const picker = document.getElementById('user-picker');
+  picker.replaceChildren(...state.users.map((u) => h('option', { value: u.login }, u.displayName)));
+  picker.value = session.login;
+}
+
 async function switchUser(login) {
+  closeRecord(); // the card was read with the previous user's rights
   session.login = login;
   localStorage.setItem('alive.login', login);
   session.me = null;
@@ -68,10 +115,12 @@ function paintLangSwitch() {
 onLangChange(async () => {
   applyStatic();
   paintLangSwitch();
+  if (state.setup) { showSetup(state.setup); return; }
   if (!session.login) return;
   try {
-    await Promise.all([loadMe(), loadCatalog()]);
+    await Promise.all([loadUsers(), loadMe(), loadCatalog()]);
   } catch (e) { showError(e); return; }
+  paintUsers();
   refreshOpenTileDialog();
   showCurrent();
 });
@@ -83,6 +132,7 @@ function isActive(kind, id) {
 }
 
 function renderMenu() {
+  if (!session.me) return; // a user switch is loading: the old menu buttons may still be clicked
   const menu = document.getElementById('menu');
   const nodes = [];
   const navItem = (kind, id, label, extra) => h('button', {
@@ -100,7 +150,7 @@ function renderMenu() {
     bySection.get(s.section).push(s);
   }
   for (const [section, screens] of bySection) {
-    nodes.push(h('h3', {}, section));
+    nodes.push(h('h3', { 'data-section': section }, screens[0].sectionLabel));
     for (const s of screens) nodes.push(navItem('screen', s.id, s.title));
   }
 

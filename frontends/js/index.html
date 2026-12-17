@@ -1,26 +1,27 @@
 <!doctype html>
-<html lang="pl">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Alive · mikro-CRM</title>
+  <title>Alive · micro-CRM</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="tiles.css">
   <link rel="stylesheet" href="anchors.css">
   <link rel="stylesheet" href="forms.css">
+  <link rel="stylesheet" href="record.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand" data-i18n="app.title">Alive · mikro-CRM</div>
+    <div class="brand" data-i18n="app.title">Alive · micro-CRM</div>
     <div class="topbar-right">
-      <button type="button" id="build-toggle" class="build-toggle" aria-pressed="false" data-i18n="wand.toggle" data-i18n-aria="wand.toggleAria">✨ Dobuduj</button>
+      <button type="button" id="build-toggle" class="build-toggle" aria-pressed="false" data-i18n="wand.toggle" data-i18n-aria="wand.toggleAria">✨ Build</button>
       <span id="info" class="info"></span>
-      <label class="picker"><span data-i18n="app.user">Użytkownik</span>
+      <label class="picker"><span data-i18n="app.user">User</span>
         <select id="user-picker"></select>
       </label>
       <div class="lang-switch" role="group" data-i18n-aria="app.lang">
-        <button type="button" data-lang="pl" aria-pressed="true">PL</button>
-        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+        <button type="button" data-lang="pl" aria-pressed="false">PL</button>
+        <button type="button" data-lang="en" aria-pressed="true">EN</button>
       </div>
     </div>
   </header>

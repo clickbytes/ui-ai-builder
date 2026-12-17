@@ -160,6 +160,9 @@ public static class ExprEval
                 };
             case "today": return env.Today is { } td ? ExprRules.FormatDate(td) : null;
             case "addDays": return AddDays(Arg(0), Arg(1));
+            case "daysBetween":
+                return Arg(0) is string d0 && Arg(1) is string d1 && ExprRules.ParseDate(d0) is { } from && ExprRules.ParseDate(d1) is { } to
+                    ? (double)(to.DayNumber - from.DayNumber) : null;
             case "if": return Arg(0) is true ? Arg(1) : Arg(2);
             case "coalesce":
                 foreach (var e in a)

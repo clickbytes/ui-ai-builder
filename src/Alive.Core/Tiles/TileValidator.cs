@@ -179,8 +179,14 @@ public sealed class TileValidator(
             return;
         }
 
+        var shape = AnchorTargets.Shape(anchor);
         switch (target)
         {
+            case AnchorTargets.Ribbon when kind == "badge" || (kind == "action" && shape == AnchorTargets.Banner):
+                reasons.Add(Localizer.Pick(ctx,
+                    "okno ze wstążki używa zwykłych tarcz; tarcza 'action' tylko dla zaznaczonych wierszy",
+                    "a ribbon dialog uses the normal faces; the 'action' face only for ticked rows"));
+                break;
             case AnchorTargets.Column when kind != "badge":
                 reasons.Add(Localizer.Pick(ctx, "kolumna przyjmuje tylko tarczę 'badge'", "a column takes only the 'badge' face"));
                 break;
@@ -217,8 +223,16 @@ public sealed class TileValidator(
                 $"pole kotwicy dotyczy tylko kolumny, a miejsce to '{target}'",
                 $"the anchor field applies only to a column, and the place is '{target}'"));
 
-        if (target is AnchorTargets.RowDetail or AnchorTargets.RowAction or AnchorTargets.Selection)
-            CheckBinding(tile, target, ctx, reasons);
+        if (target == AnchorTargets.Ribbon && !RibbonSelection.All.Contains(anchor.Selection ?? RibbonSelection.None))
+            reasons.Add(Localizer.Pick(ctx,
+                $"nieznana reguła zaznaczenia '{anchor.Selection}' (dostępne: {string.Join(", ", RibbonSelection.All)})",
+                $"unknown selection rule '{anchor.Selection}' (available: {string.Join(", ", RibbonSelection.All)})"));
+        else if (target != AnchorTargets.Ribbon && anchor.Selection is not null)
+            reasons.Add(Localizer.Pick(ctx,
+                "reguła zaznaczenia dotyczy tylko przycisku na wstążce", "a selection rule applies only to a ribbon button"));
+
+        if (shape is AnchorTargets.RowDetail or AnchorTargets.RowAction or AnchorTargets.Selection)
+            CheckBinding(tile, shape, ctx, reasons);
 
         if (target is not (AnchorTargets.Board or AnchorTargets.Menu) && string.IsNullOrWhiteSpace(anchor.Screen))
         {
@@ -238,6 +252,12 @@ public sealed class TileValidator(
             }
         }
 
+        // The ribbon slot lists the selection rules the screen allows (a summary has no rows to tick).
+        if (target == AnchorTargets.Ribbon && slot is not null && !slot.Fields.Contains(anchor.Selection ?? RibbonSelection.None))
+            reasons.Add(Localizer.Pick(ctx,
+                $"na tym ekranie nie można zaznaczać wierszy, więc przycisk musi działać bez zaznaczenia",
+                $"rows cannot be ticked on this screen, so the button must work without a selection"));
+
         if (target == AnchorTargets.Column)
         {
             if (string.IsNullOrWhiteSpace(anchor.Field))
@@ -246,10 +266,11 @@ public sealed class TileValidator(
         }
 
         if (anchor.ShowWhen.Count == 0) return;
-        if (target is not (AnchorTargets.RowDetail or AnchorTargets.RowAction))
+        if (target is not (AnchorTargets.RowDetail or AnchorTargets.RowAction)
+            && !(target == AnchorTargets.Ribbon && shape != AnchorTargets.Banner))
             reasons.Add(Localizer.Pick(ctx,
-                "warunek 'pokaż gdy' działa tylko dla panelu albo akcji wiersza",
-                "a 'show when' condition works only for a row panel or a row action"));
+                "warunek 'pokaż gdy' działa tylko dla panelu albo akcji wiersza i dla przycisku na wstążce, który wymaga zaznaczenia",
+                "a 'show when' condition works only for a row panel or a row action, and for a ribbon button that needs ticked rows"));
         if (anchor.ShowWhen.Count > MaxShowWhen)
             reasons.Add(Localizer.Pick(ctx,
                 $"'pokaż gdy' ma co najwyżej {MaxShowWhen} warunki", $"'show when' has at most {MaxShowWhen} conditions"));

@@ -6,11 +6,13 @@ import { tableView, emptyNotice } from './table.js';
 const UNDO_MS = 60_000;
 
 /**
- * ctx: { tile, spec, result, refresh(args), onExecuted(messages) }
+ * ctx: { tile, spec, result, refresh(args), onExecuted(messages), actionPath?(index, step), actionBody? }
  * refresh re-runs the tile with args (range), onExecuted reloads the tile after an execute.
+ * actionPath/actionBody: other endpoints for the actions (a ribbon dialog sends its ticked rows along).
  */
 export function dataPanel(ctx) {
   const { tile, spec, result } = ctx;
+  const pathOf = (index, step) => (ctx.actionPath ? ctx.actionPath(index, step) : `/api/tiles/${tile.id}/actions/${index}/${step}`);
   const wrap = h('div', { class: 'data-panel' });
 
   const rangeRow = rangeControls(spec, result, ctx.refresh);
@@ -46,7 +48,7 @@ export function dataPanel(ctx) {
     }
     effectsBox.replaceChildren(h('div', { class: 'notice busy' }, t('act.previewing')));
     try {
-      const data = await api('POST', `/api/tiles/${tile.id}/actions/${index}/preview`, { rowIds });
+      const data = await api('POST', pathOf(index, 'preview'), { ...(ctx.actionBody || {}), rowIds });
       renderEffects(data.effects || [], rowIds, index);
     } catch (e) {
       effectsBox.replaceChildren(h('div', { class: 'notice error' }, friendlyError(e)));
@@ -75,7 +77,7 @@ export function dataPanel(ctx) {
     const label = button.textContent;
     button.textContent = t('act.executing');
     try {
-      const data = await api('POST', `/api/tiles/${tile.id}/actions/${index}/execute`, { rowIds });
+      const data = await api('POST', pathOf(index, 'execute'), { ...(ctx.actionBody || {}), rowIds });
       const outboxIds = data.outboxIds || [];
       if (outboxIds.length) showUndoToast(outboxIds, data.undoUntil);
       toast(t('act.executed', { n: data.executed ?? rowIds.length }));

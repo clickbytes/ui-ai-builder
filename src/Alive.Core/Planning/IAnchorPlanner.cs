@@ -6,6 +6,8 @@ namespace Alive.Core.Planning;
 /// <summary>
 /// The place the wand was clicked at, as the copilot sees it. <see cref="ScreenView"/>: the screen's view spec
 /// (JSON); <see cref="RowLabel"/>: the bound row's label for row targets; <see cref="RowCount"/>: ticked rows.
+/// <see cref="Dialog"/>: the item is a ribbon button that opens a dialog; <see cref="Target"/> is then the shape it
+/// takes (banner, row panel or selection, see <see cref="Anchors.AnchorTargets.Shape"/>).
 /// </summary>
 public sealed record AnchorPlanContext(
     string Target,
@@ -15,7 +17,8 @@ public sealed record AnchorPlanContext(
     JsonElement ScreenView,
     string? Field,
     string? RowLabel,
-    int RowCount);
+    int RowCount,
+    bool Dialog = false);
 
 /// <summary>
 /// Turns a sentence said at a place into a raw tile spec for that place (row panel, row action, column badge,

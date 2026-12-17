@@ -57,11 +57,12 @@ public sealed class ViewEngine(SecureDataSource data, TimeProvider clock)
         cells.AddRange(columns.Select(c => Box(q.Column(c))));
         var projection = Expression.Lambda(Expression.NewArrayInit(typeof(object), cells), q.Row);
 
+        var translated = columns.Select(c => data.Schema.Resolve(q.Entity, c)!.Field.Translated).ToArray();
         var result = new List<Dictionary<string, object?>>();
         foreach (object?[] values in Queryables.Select(rows, projection))
         {
             var row = new Dictionary<string, object?> { [KeyColumn] = values[0] };
-            for (var i = 0; i < columns.Count; i++) row[columns[i]] = values[i + 1];
+            for (var i = 0; i < columns.Count; i++) row[columns[i]] = translated[i] && values[i + 1] is string s ? data.Schema.Text.L(s, ctx) : values[i + 1];
             result.Add(row);
         }
         return new ViewResult(columns.Select(c => Describe(q, c)).ToList(), result) { Ranges = ranges };
@@ -82,6 +83,8 @@ public sealed class ViewEngine(SecureDataSource data, TimeProvider clock)
             .OrderByDescending(r => r.Count).ThenBy(r => r.Key).Take(limit).ToList();
 
         var col = Describe(q, groupBy);
+        if (data.Schema.Resolve(q.Entity, groupBy)!.Field.Translated)
+            summary = summary.Select(r => r.Key is null ? r : r with { Key = data.Schema.Text.L(r.Key, q.Context) }).ToList();
         return new ViewResult(
             [col, new ResultColumn("count", q.Context.English ? "Count" : "Liczba", "number")],
             summary.Select(r => new Dictionary<string, object?> { [groupBy] = r.Key, ["count"] = r.Count }).ToList());

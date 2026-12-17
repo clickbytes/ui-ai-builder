@@ -19,8 +19,9 @@ let active = null; // {dlg, state, onChanged} for the one open tile dialog
 /**
  * Opens the dialog for a saved tile (id) or for a draft (detail = the POST /api/copilot/tile answer).
  * actionIndex preselects an action and runs its preview at once. onChanged() runs after rename/delete/add.
+ * ribbon {screenId, selected}: a ribbon dialog, run for the ticked rows of the screen (POST .../ribbon/{id}/run).
  */
-export function openTileDialog({ id, detail, actionIndex = null, onChanged = () => {} } = {}) {
+export function openTileDialog({ id, detail, actionIndex = null, onChanged = () => {}, ribbon = null } = {}) {
   closeTileDialog();
   const dlg = h('dialog', { class: 'tile-dialog' });
   dlg.addEventListener('close', () => {
@@ -32,7 +33,7 @@ export function openTileDialog({ id, detail, actionIndex = null, onChanged = () 
   document.body.append(dlg);
 
   const ctx = {
-    dlg, onChanged,
+    dlg, onChanged, ribbon,
     state: {
       id: id ?? detail?.tile?.id,
       detail: detail || null,
@@ -65,7 +66,9 @@ export function refreshOpenTileDialog() {
 async function load(ctx, args) {
   const { state, dlg } = ctx;
   try {
-    const d = args === undefined
+    const d = ctx.ribbon
+      ? await api('POST', `${ribbonBase(ctx)}/run`, { selected: ctx.ribbon.selected ?? [], args })
+      : args === undefined
       ? await api('GET', `/api/tiles/${state.id}`)
       : await api('POST', `/api/tiles/${state.id}/run`, { args });
     if (!dlg.isConnected) return;
@@ -77,6 +80,8 @@ async function load(ctx, args) {
   }
   render(ctx);
 }
+
+const ribbonBase = (ctx) => `/api/screens/${encodeURIComponent(ctx.ribbon.screenId)}/ribbon/${Number(ctx.state.id)}`;
 
 function render(ctx) {
   const { dlg, state } = ctx;
@@ -110,7 +115,11 @@ function render(ctx) {
     ? h('div', { class: 'notice ok' }, messages.map((m) => h('div', {}, String(m))))
     : null;
 
-  const body = h('div', { class: 'dlg-body' }, notice, panelFor(ctx, d));
+  // A ribbon dialog says which ticked rows it is for (the server's label of the bound rows).
+  const selected = ctx.ribbon?.selected ?? [];
+  const forRows = !ctx.ribbon || !selected.length ? null : h('div', { class: 'wand-ctx' }, h('span', { class: 'wand-chip' },
+    selected.length === 1 && d.row ? t('ribbon.for', { label: d.row }) : t('ribbon.forRows', { n: selected.length })));
+  const body = h('div', { class: 'dlg-body' }, forRows, notice, panelFor(ctx, d));
   dlg.replaceChildren(h('div', { class: 'dlg-inner' }, head, tabs, body, footer(ctx, d)));
 }
 
@@ -129,6 +138,10 @@ function panelFor(ctx, d) {
         result: d.result,
         actionIndex: initialAction,
         refresh: (args) => load(ctx, args),
+        ...(ctx.ribbon ? {
+          actionPath: (index, step) => `${ribbonBase(ctx)}/actions/${index}/${step}`,
+          actionBody: { selected: ctx.ribbon.selected ?? [] },
+        } : {}),
         onExecuted: async (messages) => {
           state.notice = messages;
           await load(ctx);

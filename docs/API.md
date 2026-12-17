@@ -59,6 +59,17 @@ A masked value arrives as the field's mask value (for absence type: `absence`, l
 - `DELETE /api/views/{id}` → 204
 - `GET /api/views/{id}/export` → `text/plain` C# snippet for a pull request
 
+## Lookups and record cards (docs/DIALOGS-PLAN.md)
+
+- `GET /api/lookup/{entity}?q=&limit=` → `{entity, label, items:[{id, label, detail}]}`: rows the user may read,
+  matched with `contains` on the entity's display field; `?ids=1,2` returns those rows (the label of a current value).
+- `GET /api/records/{entity}/{id}` → the record card: `{entity, entityLabel, id, title, fields, parents, related}`;
+  `related` lists every entity pointing at this one that the role may read (10 rows each, `total`, `canAdd`).
+- `POST /api/records/{entity}/{id}/related/{name}/form` → `{formId}`: a quick-create form for a related entity, its
+  lookup back fixed to the record; served by the `/api/forms/{id}/...` endpoints, never listed.
+- `GET /api/forms/{id}/load` of a form with `root.pick` and no `rowId` → `{id, state, form, pick:{entity, label}}`
+  (no values): the dialog asks for the record first, then loads with `?rowId=`.
+
 ## Actions
 
 The `actions` of a screen say which forms to offer. Row-level rights are checked on the call.

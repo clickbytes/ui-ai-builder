@@ -28,6 +28,6 @@ export async function renderBoard(container, { onOpenTile, onCompose }) {
     h('div', { class: 'screen-head' },
       h('h2', {}, t('board.title')),
       h('p', { class: 'muted' }, t('board.subtitle'))),
-    empty,
+    empty ?? '', // replaceChildren would print null as text
     h('div', { class: 'tile-grid' }, cards, newTileCard(onCompose)));
 }

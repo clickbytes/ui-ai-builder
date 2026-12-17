@@ -20,16 +20,16 @@ var baseDir = configPath is null ? Environment.CurrentDirectory : Path.GetDirect
 
 var frontends = DiscoverFrontends(Path.Combine(AppContext.BaseDirectory, "frontends"));
 var frontendName = cli.GetValueOrDefault("frontend") ?? config.Frontend ?? Choose(
-    "Wybierz frontend:", frontends.Select(f => (f.Name, f.Ready ? f.Label : $"{f.Label} (jeszcze niedostępny)")).ToList());
+    "Choose the frontend:", frontends.Select(f => (f.Name, f.Ready ? f.Label : $"{f.Label} (not available yet)")).ToList());
 var frontend = frontends.FirstOrDefault(f => f.Name == frontendName);
-if (frontend is null) return Fail($"Nieznany frontend '{frontendName}' (dostępne: {string.Join(", ", frontends.Select(f => f.Name))}).");
-if (!frontend.Ready) return Fail($"Frontend '{frontend.Label}' nie jest jeszcze gotowy.");
+if (frontend is null) return Fail($"Unknown frontend '{frontendName}' (available: {string.Join(", ", frontends.Select(f => f.Name))}).");
+if (!frontend.Ready) return Fail($"Frontend '{frontend.Label}' is not ready yet.");
 
-var plannerName = cli.GetValueOrDefault("planner") ?? config.Planner ?? Choose("Wybierz copilota:",
+var plannerName = cli.GetValueOrDefault("planner") ?? config.Planner ?? Choose("Choose the copilot:",
 [
-    ("opencode", "opencode (lokalny CLI, modele z alive.json)"),
-    ("rules", "regułowy (offline, słowa kluczowe)"),
-    ("claude", "Claude API (ANTHROPIC_API_KEY albo `ant auth login`)"),
+    ("opencode", "opencode (local CLI, models from alive.json)"),
+    ("rules", "rules (offline, keywords)"),
+    ("claude", "Claude API (`ant auth login` or ANTHROPIC_API_KEY)"),
 ]);
 var modelsOverride = cli.GetValueOrDefault("model")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
@@ -43,7 +43,7 @@ try
             TimeSpan.FromSeconds(config.OpenCode.TimeoutSeconds)),
         "claude" => new ClaudePlanner(new AnthropicClient(),
             modelsOverride?.FirstOrDefault() ?? Environment.GetEnvironmentVariable("ALIVE_MODEL") ?? config.Claude.Model ?? ClaudePlanner.DefaultModel),
-        _ => throw new PlannerException($"nieznany copilot '{plannerName}' (rules, opencode, claude)"),
+        _ => throw new PlannerException($"unknown copilot '{plannerName}' (rules, opencode, claude)"),
     };
 }
 catch (PlannerException e) { return Fail(e.Message); }
@@ -61,8 +61,10 @@ var app = AliveServer.Build(new AliveOptions
     ViewsFile = viewsFile,
 });
 Console.WriteLine($"Alive micro-CRM: {urls}");
-Console.WriteLine($"  frontend: {frontend.Label}   copilot: {planner.Name}   widoki: {viewsFile}");
-if (configPath is not null) Console.WriteLine($"  konfiguracja: {Path.GetFullPath(configPath)}");
+Console.WriteLine($"  frontend: {frontend.Label}   copilot: {planner.Name}   views: {viewsFile}");
+if (configPath is not null) Console.WriteLine($"  config: {Path.GetFullPath(configPath)}");
+if (planner is IPlannerPrerequisite needs && needs.Check() is { Ready: false } missing)
+    Console.WriteLine($"  WARNING: {missing.Tool} is not installed; the application stays blocked until it is ({missing.Install})");
 await app.RunAsync();
 return 0;
 

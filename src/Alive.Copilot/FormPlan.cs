@@ -52,7 +52,9 @@ public static class FormPlan
                 if (f.Name == "id" || f.Property == e.KeyProperty || f.Property == e.VersionProperty) continue;
                 var rule = acl.Column(ctx.Role, e.Name, f.Name);
                 if (rule == ColumnRule.Hidden) continue;
-                fields.Add(new CatalogField(f.Name, T(f.Label), f.Type.ToString().ToLowerInvariant(),
+                // A lookup is the id of a row of another entity; the dialog shows a search box over that entity.
+                fields.Add(new CatalogField(f.Name, f.Lookup is { } target ? $"{T(f.Label)} (lookup: id of a {target} row, shown as a search box)" : T(f.Label),
+                    f.Type.ToString().ToLowerInvariant(),
                     f.Values?.Select(v => new EnumValue(v.Value, T(v.Label))).ToList(),
                     rule == ColumnRule.Masked, f.Sensitivity is null ? null : T(f.Sensitivity)));
             }
@@ -80,12 +82,14 @@ public static class FormPlan
     public static string System(CatalogView catalog, IReadOnlyList<CommandInfo> commands, FormPlanContext place, bool english)
     {
         var lang = english ? "English" : "Polish";
-        var edit = ModeFor(place.Target) == FormModes.Edit;
+        var edit = place.Edit;
         var cmds = commands.Count == 0
             ? "(none available for this role)"
             : string.Join("\n", commands.Select(c =>
                 $"- {c.Name}: {c.Description} args: {string.Join(", ", c.Args.Select(a => $"{a.Key} [{a.Value}]"))}; results: {string.Join(", ", c.Results)}"));
-        var where = edit
+        var where = place.Pick
+            ? $"The dialog first lets the user SEARCH for an existing \"{place.Entity}\" row (a lookup); the form then edits that row and adds or changes its related rows."
+            : edit
             ? $"This is the row menu of ONE existing row of \"{place.Entity}\" (the row: \"{place.RowLabel ?? "?"}\"): the form edits it."
             : $"This form CREATES a new \"{place.Entity}\" row (and the related rows it asks for).";
         var createRule = edit ? "" : "A create form must contain every field listed under 'Required to create a row' of the root and of each part with create true (except the pick field), and those fields must be editable.";
@@ -112,8 +116,8 @@ public static class FormPlan
               (never "id"). A field can appear once per part. Fields masked for this role are read-only for the user: you may include them.
             - Expressions are JSON TEXT (a string holding a JSON tree) of three node kinds: {"lit": value} (text, number, true/false, null or a
               flat array), {"ref": "part.field"} (part is "root" or a part name; refs may only point at fields that are IN the form) and
-              {"op": name, "args": [..]} with ops: and or not eq ne gt gte lt lte in isEmpty concat upper lower trim len today addDays if
-              coalesce matches (matches also has "rule": email, postalCodePL, phone, taxIdPL or dateOrder). Comparisons with null are false
+              {"op": name, "args": [..]} with ops: and or not eq ne gt gte lt lte in isEmpty concat upper lower trim len today addDays daysBetween if
+              coalesce matches (daysBetween(a, b) = days from date a to date b) (matches also has "rule": email, postalCodePL, phone, taxIdPL or dateOrder). Comparisons with null are false
               except eq/ne null. Dates are "YYYY-MM-DD". Enum literals must be values from the catalog. Booleans only in visibleWhen,
               requiredWhen, readOnlyWhen, validate expr and checks; compute and default must fit the field's type.
             - Examples:
@@ -239,7 +243,7 @@ public static class FormPlan
         {
             ["title"] = Str(plan["title"]) ?? "",
             ["icon"] = Str(plan["icon"]) ?? "edit",
-            ["mode"] = ModeFor(place.Target),
+            ["mode"] = place.Edit ? FormModes.Edit : FormModes.Create,
             ["root"] = new JsonObject { ["entity"] = place.Entity },
         };
         if (Str(plan["titleEn"]) is { } titleEn) spec["titleEn"] = titleEn;

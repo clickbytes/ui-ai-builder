@@ -1,8 +1,8 @@
 // Forms in place (N7): the entry points of a form on the built-in screens and in the menu.
 //  - row ⋯ menu: rowForms [{formId, title, icon, rows}] of GET /api/screens/{id}/anchors, on the listed rows only
-//  - banner: bannerForms [{formId, title, icon}] (create forms) above the table
+//  - banner: bannerForms [{formId, title, icon}] (create forms): buttons of the ribbon's "New" group (ribbon.js)
 //  - menu: forms of GET /api/menu/anchors, under a "Forms" heading at the end of the sidebar
-// anchors-render.js calls the row and banner functions (its hooks are taken by the tiles, so this is a plain call);
+// anchors-render.js calls the row functions (its hooks are taken by the tiles, so this is a plain call);
 // the menu entries are kept in sync here with their own MutationObserver. Server strings only enter the DOM as text.
 import { api, h, session } from './core.js';
 import { t, getLang } from './i18n.js';
@@ -40,21 +40,12 @@ export function formRowCells(table, resp) {
   }
 }
 
-/** The banner strip of create forms: a row of buttons above the table; null when there are none. */
-export function formBannerBar(resp) {
-  const forms = (Array.isArray(resp?.bannerForms) ? resp.bannerForms : []).filter((f) => f && f.formId != null);
-  if (!forms.length) return null;
-  return h('div', { class: 'fm-banner-forms' }, forms.map((f) => h('button', {
-    type: 'button', class: 'small fm-form-btn', onclick: () => openForm(f.formId, null),
-  }, h('span', { class: 'fm-pop-icon', 'aria-hidden': 'true' }, icon(f.icon)), String(f.title ?? ''))));
-}
-
 /** Opens a form; after a save the shown screen reloads its rows (a form can change any row on it). */
 export function openForm(formId, rowId = null) {
   openFormDialog({ id: formId, rowId, onSaved: () => refreshShown() });
 }
 
-async function refreshShown() {
+export async function refreshShown() {
   const shown = shownScreen();
   if (!shown) return;
   const { openScreen } = await import('./screens.js');

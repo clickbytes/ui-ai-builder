@@ -10,7 +10,7 @@
 export const LIMITS = { depth: 8, nodes: 64, string: 200, array: 50 };
 export const OPS = [
   'and', 'or', 'not', 'eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'isEmpty',
-  'concat', 'upper', 'lower', 'trim', 'len', 'today', 'addDays', 'if', 'coalesce', 'matches',
+  'concat', 'upper', 'lower', 'trim', 'len', 'today', 'addDays', 'daysBetween', 'if', 'coalesce', 'matches',
 ];
 export const RULES = ['email', 'postalCodePL', 'phone', 'taxIdPL', 'dateOrder'];
 
@@ -322,6 +322,21 @@ function addDays(date, n) {
   return `${pad(y, 4)}-${pad(dt.getUTCMonth() + 1, 2)}-${pad(dt.getUTCDate(), 2)}`;
 }
 
+/** Milliseconds of a parsed date at 00:00 UTC (setUTCFullYear, so years 1-99 are not shifted to 1901-1999). */
+function utcDay({ y, m, d }) {
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, m - 1, d);
+  return dt.getTime();
+}
+
+/** Whole days from date a to date b (negative allowed); null when either is not a valid date (ExprEval.cs daysBetween). */
+function daysBetween(a, b) {
+  const from = typeof a === 'string' ? parseDate(a) : null;
+  const to = typeof b === 'string' ? parseDate(b) : null;
+  if (from === null || to === null) return null;
+  return Math.round((utcDay(to) - utcDay(from)) / 86400000);
+}
+
 /** Evaluates a parsed expression. Never throws for a type-checked expression; wrong runtime kinds give null/false like the server. */
 export function evaluate(expr, values, env = {}) {
   const ev = (e) => evaluate(e, values, env);
@@ -370,6 +385,7 @@ export function evaluate(expr, values, env = {}) {
     }
     case 'today': return env && typeof env.today === 'string' && parseDate(env.today) !== null ? env.today : null;
     case 'addDays': return addDays(arg(0), arg(1));
+    case 'daysBetween': return daysBetween(arg(0), arg(1));
     case 'if': return arg(0) === true ? arg(1) : arg(2);
     case 'coalesce': {
       for (const e of a) { const v = ev(e); if (v !== null) return v; }

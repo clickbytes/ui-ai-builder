@@ -75,7 +75,7 @@ public sealed class CrmApp
     public UserContext BindFor(TileSpec tile, UserContext ctx, IReadOnlyList<int>? rowIds)
     {
         if (tile.Anchor is not { } anchor || anchor.Screen is null) return ctx;
-        if (anchor.Target is not (Core.Anchors.AnchorTargets.RowDetail or Core.Anchors.AnchorTargets.RowAction or Core.Anchors.AnchorTargets.Selection)) return ctx;
+        if (!Core.Anchors.AnchorTargets.IsRowBound(anchor)) return ctx;
         var screen = Screen(anchor.Screen, ctx) ?? throw new NotFoundException($"screen {anchor.Screen}");
         var ids = rowIds is { Count: > 0 }
             ? rowIds

@@ -49,6 +49,101 @@
           }
         ],
         "autonomy": 1
+      },
+      {
+        "title": "Saldo urlopu",
+        "titleEn": "Leave balance",
+        "icon": "calendar",
+        "view": {
+          "title": "Saldo urlopu",
+          "component": "table",
+          "entity": "leaveBalances",
+          "columns": [
+            "employee.id",
+            "employee.fullName",
+            "remainingDays",
+            "usedDays",
+            "plannedDays"
+          ],
+          "filters": [
+            {
+              "field": "employee.id",
+              "op": "eq",
+              "value": "$row"
+            }
+          ]
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "list",
+          "labelField": "remainingDays"
+        },
+        "anchor": {
+          "target": "screen.ribbon",
+          "screen": "employees",
+          "selection": "single"
+        },
+        "actions": [
+          {
+            "action": "sendEmail",
+            "label": "Wyślij przypomnienie",
+            "labelEn": "Send a reminder",
+            "params": {
+              "to": "employee",
+              "subject": "Urlop do wykorzystania",
+              "body": "Dzień dobry {{employee.fullName}},\nzostało Ci {{remainingDays}} dni urlopu. Zaplanuj je proszę."
+            }
+          }
+        ],
+        "autonomy": 1
+      },
+      {
+        "title": "Przypomnij o urlopie",
+        "titleEn": "Leave reminder",
+        "icon": "mail",
+        "view": {
+          "title": "Przypomnij o urlopie",
+          "component": "table",
+          "entity": "leaveBalances",
+          "columns": [
+            "employee.id",
+            "employee.fullName",
+            "remainingDays"
+          ],
+          "filters": [
+            {
+              "field": "employee.id",
+              "op": "in",
+              "value": "$rows"
+            }
+          ]
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "action"
+        },
+        "anchor": {
+          "target": "screen.ribbon",
+          "screen": "employees",
+          "selection": "multiple"
+        },
+        "actions": [
+          {
+            "action": "sendEmail",
+            "label": "Wyślij przypomnienie",
+            "labelEn": "Send a reminder",
+            "params": {
+              "to": "employee",
+              "subject": "Urlop do wykorzystania",
+              "body": "Dzień dobry {{employee.fullName}},\nzostało Ci {{remainingDays}} dni urlopu. Zaplanuj je proszę."
+            }
+          }
+        ],
+        "autonomy": 1
       }
     ]
   },
@@ -134,6 +229,134 @@
           "field": "expectedClose"
         },
         "autonomy": 0
+      },
+      {
+        "title": "Zaległe szanse",
+        "titleEn": "Overdue deals",
+        "icon": "alert",
+        "view": {
+          "title": "Zaległe szanse",
+          "component": "table",
+          "entity": "deals",
+          "columns": [
+            "owner.id",
+            "owner.fullName",
+            "title",
+            "customer.name",
+            "stage",
+            "expectedClose"
+          ],
+          "filters": [
+            {
+              "field": "expectedClose",
+              "op": "gte",
+              "value": {
+                "param": "range"
+              }
+            },
+            {
+              "field": "expectedClose",
+              "op": "lte",
+              "value": {
+                "param": "range"
+              }
+            },
+            {
+              "field": "stage",
+              "op": "in",
+              "value": [
+                "lead",
+                "proposal",
+                "negotiation"
+              ]
+            }
+          ],
+          "sort": {
+            "field": "expectedClose",
+            "direction": "asc"
+          },
+          "parameters": {
+            "range": {
+              "type": "dateRange",
+              "label": "Okres",
+              "default": "last30Days"
+            }
+          }
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "counter",
+          "unit": "zaległych szans",
+          "unitEn": "overdue deals"
+        },
+        "actions": [
+          {
+            "action": "sendEmail",
+            "label": "Przypomnij opiekunowi",
+            "params": {
+              "to": "owner",
+              "subject": "Zaległa szansa",
+              "body": "Dzień dobry {{owner.fullName}},\nszansa „{{title}}” miała zamknięcie {{expectedClose}}. Co dalej?"
+            },
+            "labelEn": "Remind the owner"
+          }
+        ],
+        "autonomy": 1,
+        "anchor": {
+          "target": "screen.ribbon",
+          "screen": "deals",
+          "selection": "none"
+        }
+      },
+      {
+        "title": "Przypomnij opiekunom",
+        "titleEn": "Remind the owners",
+        "icon": "mail",
+        "view": {
+          "title": "Przypomnij opiekunom",
+          "component": "table",
+          "entity": "deals",
+          "columns": [
+            "owner.id",
+            "owner.fullName",
+            "title",
+            "stage",
+            "expectedClose"
+          ],
+          "filters": [
+            {
+              "field": "id",
+              "op": "in",
+              "value": "$rows"
+            }
+          ]
+        },
+        "rule": {
+          "minRows": 1
+        },
+        "face": {
+          "kind": "action"
+        },
+        "anchor": {
+          "target": "screen.ribbon",
+          "screen": "deals",
+          "selection": "multiple"
+        },
+        "actions": [
+          {
+            "action": "sendEmail",
+            "label": "Przypomnij opiekunowi",
+            "params": {
+              "to": "owner",
+              "subject": "Szansa zamykana w tym miesiącu",
+              "body": "Dzień dobry {{owner.fullName}},\nszansa „{{title}}” ma planowane zamknięcie {{expectedClose}}. Jak wygląda sprawa?"
+            },
+            "labelEn": "Remind the owner"
+          }
+        ],
+        "autonomy": 1
       }
     ]
   },

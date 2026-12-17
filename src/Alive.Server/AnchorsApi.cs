@@ -22,6 +22,30 @@ internal static class AnchorsApi
 {
     public const int PerSlot = 3;
 
+    /// <summary>Ribbon buttons per screen: a command bar holds more than one place of a list.</summary>
+    public const int PerRibbon = 8;
+
+    /// <summary>The entities around a screen's entity (its own, the ones it points at, the ones pointing at it) by what the role may do.</summary>
+    private static object Capabilities(CrmApp crm, string entity, UserContext ctx)
+    {
+        var schema = crm.Data.Schema;
+        var root = schema.Get(entity);
+        var near = new[] { root }
+            .Concat(root.Relations.Select(r => schema.Get(r.Target)))
+            .Concat(schema.Entities.Where(e => e.Relations.Any(r => r.Target == entity)))
+            .Distinct().ToList();
+        List<string> With(Operation op) => near.Where(e => crm.Acl.Scope(ctx.Role, e.Name, op) != RowScope.None)
+            .Select(e => schema.Text.L(e.Label, ctx)).ToList();
+        return new
+        {
+            read = With(Operation.Read), create = With(Operation.Create), update = With(Operation.Update),
+            actions = crm.Actions.For(ctx, crm.Acl).Select(a => a.Label(ctx)).ToList(),
+        };
+    }
+
+    /// <summary>The most saved items one place holds.</summary>
+    public static int Capacity(string target) => target == AnchorTargets.Ribbon ? PerRibbon : PerSlot;
+
     public static void Map(RouteGroupBuilder api, CrmApp crm, IAnchorPlanner? planner, TileStore store, Func<HttpContext, UserContext> user,
         Core.Forms.FormStore forms, Action<UserContext> seedForms)
     {
@@ -120,7 +144,8 @@ internal static class AnchorsApi
             var screen = ScreenOf(id, ctx);
             Seed(ctx);
             seedForms(ctx);
-            var slots = crm.AnchorTargets.For(id, ctx).SelectMany(s => s.Target == AnchorTargets.Column
+            // Column and ribbon slots are listed per field (a column's field, a ribbon's selection rule), each with its suggestions.
+            var slots = crm.AnchorTargets.For(id, ctx).SelectMany(s => s.Target is AnchorTargets.Column or AnchorTargets.Ribbon
                 ? s.Fields.Select(f => (object)new { s.Target, field = f, suggestions = crm.AnchorTargets.Suggestions(s, f, ctx) })
                 : [new { s.Target, field = (string?)null, suggestions = crm.AnchorTargets.Suggestions(s, null, ctx) }]);
             var rows = ScreenRows(screen, ctx);
@@ -152,8 +177,110 @@ internal static class AnchorsApi
                 {
                     tileId = t.Id, title = TilesApi.Title(t.Spec, ctx), label = ActionLabel(t, ctx),
                 }),
+                // The ribbon (command bar): buttons that open a dialog, saved and drafts, each with its selection rule.
+                // rows: the screen rows a button may be used on ("shows when"; for an edit form, the rows the user may update);
+                // null = every row. A button needing a selection is enabled when every ticked row is in its list.
+                ribbon = Ribbon(screen, rows, ctx),
+                // What the role may do here (the wand's "here you can"): the screen's entity and the entities around it.
+                capabilities = Capabilities(crm, screen.Spec.Entity, ctx),
             };
         });
+
+        IEnumerable<object> Ribbon(Screen screen, ViewResult rows, UserContext ctx)
+        {
+            var tiles = store.ForOwner(ctx).Where(t => t.Spec.Anchor is { Target: AnchorTargets.Ribbon } a && a.Screen == screen.Id)
+                .Select(t =>
+                {
+                    var a = t.Spec.Anchor!;
+                    var selection = a.Selection ?? RibbonSelection.None;
+                    return (object)new
+                    {
+                        kind = "tile", tileId = t.Id, title = TilesApi.Title(t.Spec, ctx), t.Spec.Icon, selection,
+                        state = TilesApi.State(t),
+                        dialog = t.Spec.Actions.Count > 0 && t.Spec.Autonomy > 0 ? "action" : "view",
+                        rows = selection == RibbonSelection.None || a.ShowWhen.Count == 0 ? null
+                            : ShowWhen.RowsFor(a.ShowWhen, rows, ctx, crm.Today),
+                    };
+                });
+            var formItems = forms.ForOwner(ctx).Where(f => f.Spec.Anchor is { Target: AnchorTargets.Ribbon } a && a.Screen == screen.Id
+                    && crm.FormValidator.Validate(f.Spec, ctx).Ok)
+                .Select(f =>
+                {
+                    var selection = f.Spec.Anchor!.Selection ?? RibbonSelection.None;
+                    return (object)new
+                    {
+                        kind = "form", formId = f.Id, title = f.Spec.TitleFor(ctx), f.Spec.Icon, selection,
+                        state = f.State == TileState.Saved ? "saved" : "draft", dialog = "form", mode = f.Spec.Mode,
+                        rows = selection == RibbonSelection.Single ? UpdatableRows(screen, rows.Rows, ctx) : null,
+                    };
+                });
+            return formItems.Concat(tiles).ToList();
+        }
+
+        // A ribbon dialog: the ticked rows are bound by the server per the button's selection rule, and each must meet
+        // its "shows when" (else 404, like a row the user cannot see). Drafts run too, so the wand can preview them.
+        (SavedTile Tile, UserContext Bound) RibbonTile(string id, int tileId, int[]? selected, UserContext ctx)
+        {
+            var screen = ScreenOf(id, ctx);
+            var t = Anchored(tileId, id, AnchorTargets.Ribbon, ctx);
+            var a = t.Spec.Anchor!;
+            var ids = (selected ?? []).Distinct().ToList();
+            var selection = a.Selection ?? RibbonSelection.None;
+            var fits = selection switch
+            {
+                RibbonSelection.Single => ids.Count == 1,
+                RibbonSelection.Multiple => ids.Count is > 0 and <= TileEngine.MaxRowsPerRun,
+                _ => ids.Count == 0,
+            };
+            if (!fits)
+                throw new BusinessRuleException(TilesApi.Pick(ctx,
+                    selection switch
+                    {
+                        RibbonSelection.Single => "zaznacz dokładnie jeden wiersz",
+                        RibbonSelection.Multiple => $"zaznacz od 1 do {TileEngine.MaxRowsPerRun} wierszy",
+                        _ => "ten przycisk działa bez zaznaczania wierszy",
+                    },
+                    selection switch
+                    {
+                        RibbonSelection.Single => "tick exactly one row",
+                        RibbonSelection.Multiple => $"tick 1 to {TileEngine.MaxRowsPerRun} rows",
+                        _ => "this button works without ticked rows",
+                    }));
+            if (ids.Count == 0) return (t, ctx);
+            var bound = crm.Binder.Bind(ctx, screen.Spec.Entity, ids);
+            foreach (var rowId in ids) RequireShows(t, screen, rowId, ctx);
+            return (t, bound);
+        }
+
+        api.MapPost("/screens/{id}/ribbon/{tileId:int}/run", (string id, int tileId, RibbonRequest body, HttpContext http) =>
+        {
+            var ctx = user(http);
+            var (t, bound) = RibbonTile(id, tileId, body.Selected, ctx);
+            if (t.State == TileState.Saved) t = store.Used(t.Id, ctx);
+            return TilesApi.TileDetail(crm, t, bound, new RunRequest(body.Args));
+        });
+
+        api.MapPost("/screens/{id}/ribbon/{tileId:int}/actions/{index:int}/preview",
+            (string id, int tileId, int index, RibbonRequest body, HttpContext http) =>
+            {
+                var (t, bound) = RibbonTile(id, tileId, body.Selected, user(http));
+                var args = ViewEngine.ParseArgs(body.Args);
+                var plan = crm.Tiles.Preview(t.Spec, index, body.RowIds ?? [.. SensorRows(t, bound, args)], bound, args);
+                return new { effects = plan.Effects, notes = plan.Notes };
+            });
+
+        api.MapPost("/screens/{id}/ribbon/{tileId:int}/actions/{index:int}/execute",
+            (string id, int tileId, int index, RibbonRequest body, HttpContext http) =>
+            {
+                var ctx = user(http);
+                var (t, bound) = RibbonTile(id, tileId, body.Selected, ctx);
+                if (t.State != TileState.Saved)
+                    throw new ConflictException(TilesApi.Pick(ctx, "najpierw dodaj przycisk do wstążki", "add the button to the ribbon first"));
+                var args = ViewEngine.ParseArgs(body.Args);
+                var outcome = crm.Tiles.Execute(t.Id, t.Spec, index, body.RowIds ?? [.. SensorRows(t, bound, args)], bound, args);
+                store.Used(t.Id, ctx);
+                return outcome;
+            });
 
         api.MapPost("/screens/{id}/anchors/badges", (string id, RunRequest? body, HttpContext http) =>
         {
@@ -298,11 +425,30 @@ internal static class AnchorsApi
                     },
                 });
             }
-            if (At(screenId, ctx, target).Count(t => t.Spec.Anchor!.Field == field) >= PerSlot)
+            // A ribbon button: the selection rule must be one the screen allows; it fixes the shape the copilot builds.
+            var ribbon = target == AnchorTargets.Ribbon;
+            var selection = ribbon ? a.Selection ?? RibbonSelection.None : null;
+            if (ribbon && !slot.Fields.Contains(selection!))
                 throw new BusinessRuleException(TilesApi.Pick(ctx,
-                    $"w tym miejscu jest już {PerSlot} elementów; usuń któryś", $"this place already holds {PerSlot} items; remove one"));
+                    "na tym ekranie przycisk musi działać bez zaznaczania wierszy", "on this screen the button must work without ticked rows"));
+            var anchor = new Anchor { Target = target, Screen = screenId, Field = ribbon ? null : field, Selection = selection };
+            var shape = AnchorTargets.Shape(anchor);
+            if (ribbon) field = null;
 
-            IReadOnlyList<int> rowIds = target switch
+            var capacity = Capacity(target);
+            if (At(screenId, ctx, target).Count(t => t.Spec.Anchor!.Field == field) >= capacity)
+                throw new BusinessRuleException(TilesApi.Pick(ctx,
+                    $"w tym miejscu jest już {capacity} elementów; usuń któryś", $"this place already holds {capacity} items; remove one"));
+
+            // The rows to preview a ribbon dialog with: the ticked ones, else the first rows of the screen.
+            IReadOnlyList<int> FirstRows(int n) => crm.Engine.Execute(screen!.Spec with { Limit = n }, ctx).Rows
+                .Select(r => (int)r[ViewEngine.KeyColumn]!).ToList();
+            IReadOnlyList<int> rowIds = ribbon ? selection switch
+            {
+                RibbonSelection.Single => a.RowId is { } one ? [one] : a.RowIds is { Length: > 0 } ticked ? [ticked[0]] : FirstRows(1),
+                RibbonSelection.Multiple => a.RowIds is { Length: > 0 } ticked ? ticked : FirstRows(3),
+                _ => [],
+            } : target switch
             {
                 AnchorTargets.RowDetail or AnchorTargets.RowAction when a.RowId is { } r => [r],
                 AnchorTargets.Selection when a.RowIds is { Length: > 0 } rs => rs,
@@ -310,11 +456,13 @@ internal static class AnchorsApi
                     throw new BusinessRuleException(TilesApi.Pick(ctx, "brak wskazanego wiersza", "no row given")),
                 _ => [],
             };
+            if (ribbon && shape != AnchorTargets.Banner && rowIds.Count == 0)
+                throw new BusinessRuleException(TilesApi.Pick(ctx, "lista nie ma wierszy, na których można zbudować okno", "the list has no rows to build the dialog on"));
             var bound = rowIds.Count > 0 ? crm.Binder.Bind(ctx, slot.Entity, rowIds) : ctx;
 
-            var place = new AnchorPlanContext(target, screenId, screen?.Spec.Title ?? "menu", slot.Entity,
+            var place = new AnchorPlanContext(shape, screenId, screen is null ? "menu" : crm.Data.Schema.Text.L(screen.Spec.Title, ctx), slot.Entity,
                 screen is null ? default : JsonSerializer.SerializeToElement(screen.Spec, ViewSpec.Json),
-                field, bound.Rows?.Label, rowIds.Count);
+                field, bound.Rows?.Label, rowIds.Count, Dialog: ribbon);
             var raw = await planner.PlanAnchorAsync(body.Intent, ctx, crm.Catalog(ctx), crm.ActionsFor(ctx), place, ct);
 
             TileSpec spec;
@@ -323,7 +471,7 @@ internal static class AnchorsApi
                 var parsed = raw.Deserialize<TileSpec>(TileSpec.Json)
                     ?? throw new SpecRejectedException([TilesApi.Pick(ctx, "pusty plan", "empty plan")]);
                 // The place is the server's, never the model's.
-                parsed = parsed with { Anchor = new Anchor { Target = target, Screen = screenId, Field = field, ShowWhen = parsed.Anchor?.ShowWhen ?? [] } };
+                parsed = parsed with { Anchor = anchor with { ShowWhen = parsed.Anchor?.ShowWhen ?? [] } };
                 if (target == AnchorTargets.Column)
                     parsed = parsed with { View = screen!.Spec, Face = new TileFace { Kind = "badge" }, Actions = [], Autonomy = 0 };
                 spec = crm.TileValidator.Validate(parsed, bound, screen?.Spec.Columns);
@@ -343,11 +491,12 @@ internal static class AnchorsApi
             object preview = target switch
             {
                 AnchorTargets.Column => new { badges = Badges(tile, ctx, null).Badges },
-                AnchorTargets.RowDetail => TilesApi.TileDetail(crm, tile, bound, null),
+                AnchorTargets.Ribbon or AnchorTargets.RowDetail => TilesApi.TileDetail(crm, tile, bound, null),
                 AnchorTargets.RowAction or AnchorTargets.Selection => ActionPreview(tile, bound),
                 _ => TilesApi.Card(crm, tile, ctx),
             };
-            return Results.Ok(new { tile = TilesApi.Summary(tile, ctx), spec = tile.Spec, preview, row = bound.Rows?.Label });
+            // selected: the rows the draft was previewed on (a ribbon dialog opens with them until the user ticks others).
+            return Results.Ok(new { tile = TilesApi.Summary(tile, ctx), spec = tile.Spec, preview, row = bound.Rows?.Label, selected = rowIds });
         });
 
         object ActionPreview(SavedTile t, UserContext bound)
@@ -359,6 +508,9 @@ internal static class AnchorsApi
 }
 
 public sealed record BadgeColumn(int TileId, string Title, IReadOnlyList<BadgeValue> Badges);
-public sealed record AnchorPlace(string Target, string? Screen, string? Field, int? RowId, int[]? RowIds, string? Section);
+public sealed record AnchorPlace(string Target, string? Screen, string? Field, int? RowId, int[]? RowIds, string? Section, string? Selection = null);
+
+/// <summary>A ribbon dialog: <see cref="Selected"/> = the ticked screen rows; <see cref="RowIds"/> = the dialog's rows an action runs on (default: all).</summary>
+public sealed record RibbonRequest(int[]? Selected, int[]? RowIds, JsonElement? Args);
 public sealed record AnchorRequest(string Intent, AnchorPlace Anchor);
 public sealed record SelectionRequest(int TileId, int[]? RowIds);

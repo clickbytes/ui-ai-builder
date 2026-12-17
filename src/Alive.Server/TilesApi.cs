@@ -42,7 +42,7 @@ internal static class TilesApi
         SavedTile Owned(int id, UserContext ctx)
         {
             var t = store.Find(id, ctx) ?? throw new NotFoundException($"tile {id}");
-            if (t.Spec.Anchor?.Target is Core.Anchors.AnchorTargets.RowDetail or Core.Anchors.AnchorTargets.RowAction or Core.Anchors.AnchorTargets.Selection)
+            if (Core.Anchors.AnchorTargets.IsRowBound(t.Spec.Anchor))
                 throw new NotFoundException($"tile {id}");
             return t;
         }
@@ -126,9 +126,10 @@ internal static class TilesApi
             // An anchored draft takes a place only if the place still has room (drafts do not count until saved).
             if (store.Find(id, ctx) is { State: TileState.Draft, Spec.Anchor: { } place } && !IsBoard(store.Find(id, ctx)!.Spec)
                 && store.ForOwner(ctx).Count(o => o.Id != id && o.State == TileState.Saved && o.Spec.Anchor is { } p
-                    && p.Target == place.Target && p.Screen == place.Screen && p.Field == place.Field) >= AnchorsApi.PerSlot)
+                    && p.Target == place.Target && p.Screen == place.Screen && p.Field == place.Field) >= AnchorsApi.Capacity(place.Target))
                 throw new BusinessRuleException(Pick(ctx,
-                    $"w tym miejscu jest już {AnchorsApi.PerSlot} elementów; usuń któryś", $"this place already holds {AnchorsApi.PerSlot} items; remove one"));
+                    $"w tym miejscu jest już {AnchorsApi.Capacity(place.Target)} elementów; usuń któryś",
+                    $"this place already holds {AnchorsApi.Capacity(place.Target)} items; remove one"));
             var t = store.Update(id, ctx, t => t with
             {
                 State = TileState.Saved,
@@ -179,7 +180,21 @@ internal static class TilesApi
         return new
         {
             tile = Summary(t, ctx),
-            spec = t.Spec with { Actions = t.Spec.Actions.Select(a => a with { Label = a.LabelFor(ctx) }).ToList() },
+            spec = t.Spec with
+            {
+                Title = Title(t.Spec, ctx),
+                Face = t.Spec.Face with
+                {
+                    Unit = t.Spec.Face.Unit is null ? null : t.Spec.Face.UnitFor(ctx),
+                    Template = t.Spec.Face.Template is null ? null : t.Spec.Face.TemplateFor(ctx),
+                },
+                View = t.Spec.View.Shown(crm.Data.Schema.Text, ctx),
+                Actions = t.Spec.Actions.Select(a => a with
+                {
+                    Label = a.LabelFor(ctx),
+                    Params = a.Params.ToDictionary(p => p.Key, p => crm.Data.Schema.Text.L(p.Value, ctx)),
+                }).ToList(),
+            },
             result = run.Result,
             face = Face(run.Face, t.Spec),
             manifest = crm.Tiles.Manifest(t.Spec, ctx),

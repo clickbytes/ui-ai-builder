@@ -40,6 +40,13 @@ public sealed class CrmAnchorTargets(DataSchema schema, AccessPolicy acl, Func<U
         AnchorTargets.Banner => Lines(ctx, BannerItems.GetValueOrDefault(slot.Screen) ?? BannerDefault),
         AnchorTargets.Selection => Lines(ctx, SelectionItems),
         AnchorTargets.Menu => Lines(ctx, MenuItems),
+        // A ribbon dialog follows its selection rule (field): the list, one row, or the ticked rows.
+        AnchorTargets.Ribbon => [.. RelatedSuggestions(slot.Entity, field, ctx), .. field switch
+        {
+            RibbonSelection.Single => Lines(ctx, RowDetailItems.GetValueOrDefault(slot.Entity) ?? RowDetailDefault),
+            RibbonSelection.Multiple => Lines(ctx, SelectionItems),
+            _ => Lines(ctx, BannerItems.GetValueOrDefault(slot.Screen) ?? BannerDefault),
+        }],
         _ => [],
     };
 
@@ -76,7 +83,12 @@ public sealed class CrmAnchorTargets(DataSchema schema, AccessPolicy acl, Func<U
     {
         var entity = screen.Spec.Entity;
         var slots = new List<AnchorSlot> { new AnchorSlot(AnchorTargets.Banner, screen.Id, entity, []) };
-        if (screen.Spec.Component != "table") return slots;
+        if (screen.Spec.Component != "table")
+        {
+            slots.Add(new AnchorSlot(AnchorTargets.Ribbon, screen.Id, entity, [RibbonSelection.None]));
+            return slots;
+        }
+        slots.Add(new AnchorSlot(AnchorTargets.Ribbon, screen.Id, entity, RibbonSelection.All));
 
         slots.Add(new AnchorSlot(AnchorTargets.RowDetail, screen.Id, entity, []));
         slots.Add(new AnchorSlot(AnchorTargets.RowAction, screen.Id, entity, []));
@@ -84,6 +96,41 @@ public sealed class CrmAnchorTargets(DataSchema schema, AccessPolicy acl, Func<U
         if (badgeable.Count > 0) slots.Add(new AnchorSlot(AnchorTargets.Column, screen.Id, entity, badgeable));
         slots.Add(new AnchorSlot(AnchorTargets.Selection, screen.Id, entity, []));
         return slots;
+    }
+
+    // One row of an entity as the object of a sentence ("add a contact"); the labels of the model are plural.
+    /// <summary>The words for one row of an entity (PL and EN), e.g. "urlop" for absences; the copilot API matches requests with them.</summary>
+    public static IEnumerable<string> RowWords(string entity) => One.TryGetValue(entity, out var o) ? [o.Pl, o.En] : [];
+
+    private static readonly Dictionary<string, (string Pl, string En)> One = new(StringComparer.Ordinal)
+    {
+        ["customers"] = ("klienta", "customer"), ["contacts"] = ("kontakt", "contact"), ["addresses"] = ("adres", "address"),
+        ["deals"] = ("szansę sprzedaży", "deal"), ["absences"] = ("urlop", "leave"), ["employees"] = ("pracownika", "employee"),
+        ["contracts"] = ("umowę", "contract"), ["departments"] = ("dział", "department"),
+    };
+
+    /// <summary>
+    /// Ribbon suggestions from the model and the role's rights: the related rows the role may add (an entity with a lookup to
+    /// this one), with a search for the record (no selection) or for the ticked row.
+    /// </summary>
+    private IReadOnlyList<string> RelatedSuggestions(string entity, string? selection, UserContext ctx)
+    {
+        if (selection == RibbonSelection.Multiple || schema.Find(entity) is null) return [];
+        string Name(string e) => One.TryGetValue(e, out var o) ? (ctx.English ? o.En : o.Pl) : schema.Text.L(schema.Get(e).Label, ctx).ToLowerInvariant();
+        string A(string e) => ("aeiou".Contains(Name(e)[0]) ? "an " : "a ") + Name(e);
+        var related = schema.Entities
+            .Where(t => t.Fields.Any(f => f.Lookup == entity) && acl.Scope(ctx.Role, t.Name, Operation.Create) != RowScope.None)
+            .Select(t => t.Name).ToList();
+        var lines = new List<string>();
+        foreach (var t in related)
+            if (selection == RibbonSelection.Single)
+                lines.Add(ctx.English ? $"add {A(t)} for the ticked {Name(entity)}" : $"dodaj {Name(t)} dla zaznaczonego wiersza");
+            else
+            {
+                lines.Add(ctx.English ? $"add {A(t)}, searching for the {Name(entity)}" : $"dodaj {Name(t)} z wyszukaniem: {Name(entity)}");
+                lines.Add(ctx.English ? $"find {A(entity)} and add {A(t)}" : $"znajdź {Name(entity)} i dodaj {Name(t)}");
+            }
+        return lines.Take(4).ToList();
     }
 
     /// <summary>Columns that may carry a badge for this role: date, number or enum fields the role sees unmasked.</summary>

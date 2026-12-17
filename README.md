@@ -9,7 +9,10 @@ and [docs/API.md](docs/API.md) for the HTTP API.
 
 ## Run
 
-Requirements: .NET 10 SDK; for the default copilot, the `opencode` CLI on `PATH`.
+Requirements: .NET 10 SDK; for the default copilot, the `opencode` CLI (`npm install -g @opencode/cli`,
+see [opencode.ai/docs](https://opencode.ai/docs/)). While the configured copilot is `opencode` and it is not
+installed, the application is blocked: the browser shows the install command with a **Check again** button and
+the API answers 503. `--planner rules` runs without it.
 
 ```
 run                         # Windows (cmd or PowerShell): build and start with alive.json
@@ -59,7 +62,7 @@ the user's ACL), shows a face (counter, sentence, bars, countdown, list) and off
 Emails wait 60 s in the outbox (**Cofnij / Undo**), every run is in the action log, and each tile shows its
 permission manifest and its recipe in plain language. Every user starts with tiles for their role
 (`src/Alive.Crm/starter-tiles.json`); **+ Nowy kafelek** builds one from a sentence with the copilot.
-The PL | EN switch covers the UI, labels, validator reasons and copilot answers. Contract: `docs/TILES.md`.
+The PL | EN switch (English by default) covers the UI, the menu and screens, labels, demo data (departments, positions, industries, deals, countries), starter items, validator reasons and copilot answers. Names of people and companies, streets and cities stay as they are, and so does what users type. Stored text is Polish; English comes from the dictionary in `CrmModel.English`. Contract: `docs/TILES.md`.
 
 ## Anchors: build where you work (✨)
 
@@ -70,6 +73,18 @@ each cell of a column ("red when overdue": one rule written by the copilot, eval
 LLM per cell), mini-tiles above the list, a one-off action over ticked rows, or a menu item. The server fixes
 the place and binds the row under the user's ACL (`$row`, `$rows`); the copilot only fills in what is built.
 Design and research: `docs/ANCHORS.md`; work plan: `docs/ANCHORS-PLAN.md`.
+
+**Ribbon.** Each screen has a command bar (like Dynamics 365) whose buttons open dialogs: forms (new record, or
+edit the one ticked row) and dialogs with data and actions for no row, one ticked row or several. A button is
+enabled by its selection rule and "shows when" conditions. In build mode ✨ *New dialog* asks the copilot for a
+new button: say when it is enabled and what it opens. Demo: Anna on *Employees* (leave balance, leave reminder),
+Jan on *Deals* (overdue deals, remind the owners), Ewa on *Customers* (the starter forms, "Nowy kontakt" with a
+customer search, "Adres alternatywny" that first finds the customer).
+
+**Record cards and lookups.** ↗ on a row (or a double click) opens the record card beside the list: its fields,
+the records it belongs to and every related list (a customer's contacts, addresses and deals; an employee's
+absences), each with **+ Add**, a quick form with the record already filled in. Forms search other records with a
+lookup box. Plan and contracts: `docs/DIALOGS-PLAN.md`.
 
 ## Forms: popups that change data across entities
 
@@ -91,9 +106,25 @@ status: `docs/FORMS-PLAN.md`.
 dotnet test
 ```
 
-52 scenarios: the same sentence for different roles, refusals with reasons, malicious specs,
+107 scenarios: the same sentence for different roles, refusals with reasons, malicious specs,
 validator bypass, row scope, masked values, ACL changes, normal operations (leave requests,
 approvals, deal stages, customers) and the HTTP lifecycle of a view.
+
+## Limitations
+
+This is an experiment, not a product. **Do not expose it beyond `localhost`:**
+
+- Sign-in is simulated: the `X-User` header names the user and nothing checks it.
+- Error responses include exception messages.
+- Data is in memory and seeded at start; e-mails are only simulated.
+- The default `opencode` models are **hosted remotely** (the CLI is local, the model is not). The sentence you
+  type, the text you paste and the part of the data model your role may see are sent to the model provider;
+  see the [privacy terms](https://opencode.ai/docs/zen/). Do not enter personal or confidential data.
+- The planner runs `opencode` with every tool denied. A machine-wide opencode policy can override that.
+
+## License
+
+[MIT](LICENSE)
 
 ## Layout
 

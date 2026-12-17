@@ -68,8 +68,8 @@ public sealed class SendEmailAction(SecureDataSource data, InMemoryCrmContext di
     {
         var root = data.Schema.Get(tile.View.Entity);
         var to = action.Params.GetValueOrDefault("to") ?? Me;
-        var subjectTemplate = action.Params.GetValueOrDefault("subject") ?? "";
-        var bodyTemplate = action.Params.GetValueOrDefault("body") ?? "";
+        var subjectTemplate = data.Schema.Text.L(action.Params.GetValueOrDefault("subject") ?? "", ctx);
+        var bodyTemplate = data.Schema.Text.L(action.Params.GetValueOrDefault("body") ?? "", ctx);
 
         var effects = new List<PlannedEffect>();
         foreach (var row in rows)

@@ -52,6 +52,11 @@ public sealed class NotifyOwnerCommand(SecureDataSource data, ViewEngine engine,
         if (string.IsNullOrEmpty(body))
             return Refuse(ctx, "treść jest wymagana", "the body is required");
 
+        // The starter form composes its text from Polish literals; show the app-provided parts in the user's language.
+        const string newAddress = " – nowy adres: ";
+        subject = data.Schema.Text.L(subject, ctx);
+        body = body.Replace(newAddress, data.Schema.Text.L(newAddress, ctx));
+
         var row = engine.Execute(new ViewSpec
         {
             Title = "owner",

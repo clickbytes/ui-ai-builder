@@ -51,8 +51,8 @@ public sealed class CreateReminderAction(SecureDataSource data, InMemoryCrmConte
     public IReadOnlyList<PlannedEffect> Preview(TileSpec tile, TileAction action, IReadOnlyList<Dictionary<string, object?>> rows, UserContext ctx)
     {
         var root = data.Schema.Get(tile.View.Entity);
-        var subjectTemplate = action.Params.GetValueOrDefault("subject") ?? "";
-        var bodyTemplate = action.Params.GetValueOrDefault("body") ?? "";
+        var subjectTemplate = data.Schema.Text.L(action.Params.GetValueOrDefault("subject") ?? "", ctx);
+        var bodyTemplate = data.Schema.Text.L(action.Params.GetValueOrDefault("body") ?? "", ctx);
         var dateField = action.Params.GetValueOrDefault("dateField");
 
         var effects = new List<PlannedEffect>();

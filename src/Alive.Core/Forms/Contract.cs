@@ -60,6 +60,12 @@ public static class FormLimits
 public sealed record FormRoot
 {
     public required string Entity { get; init; }
+
+    /// <summary>
+    /// An edit form whose dialog first asks the user to search for the root row (e.g. "find a customer, add an
+    /// address"). The row is then loaded like any other: re-read under the user's ACL, read-only when not updatable.
+    /// </summary>
+    public bool Pick { get; init; }
 }
 
 /// <summary>
@@ -181,7 +187,7 @@ public static class FormExpr
     public static readonly string[] Ops =
     [
         "and", "or", "not", "eq", "ne", "gt", "gte", "lt", "lte", "in", "isEmpty",
-        "concat", "upper", "lower", "trim", "len", "today", "addDays", "if", "coalesce", "matches",
+        "concat", "upper", "lower", "trim", "len", "today", "addDays", "daysBetween", "if", "coalesce", "matches",
     ];
 }
 
@@ -324,7 +330,11 @@ public sealed class CommandCatalog(IEnumerable<ICommandDefinition> commands) : I
 // ---------- Copilot ----------
 
 /// <summary>The place and data the form copilot sees: the anchor target, screen and its root entity.</summary>
-public sealed record FormPlanContext(string Target, string? Screen, string? ScreenTitle, string Entity, string? RowLabel);
+public sealed record FormPlanContext(string Target, string? Screen, string? ScreenTitle, string Entity, string? RowLabel, bool Pick = false)
+{
+    /// <summary>Edit for a row menu or a form that first picks its record; create otherwise.</summary>
+    public bool Edit => Pick || Target == Anchors.AnchorTargets.RowAction;
+}
 
 public sealed record CommandInfo(string Name, string Description, IReadOnlyDictionary<string, string> Args, IReadOnlyList<string> Results);
 

@@ -21,13 +21,13 @@ public sealed partial class RuleBasedPlanner : IFormPlanner, IFormFieldFiller
     public Task<JsonElement> PlanFormAsync(string intent, UserContext ctx, CatalogView catalog,
         IReadOnlyList<CommandInfo> commands, FormPlanContext place, CancellationToken ct = default)
     {
-        if (place.Entity != "customers")
-            throw new PlannerRefusedException(Localize(ctx, "planista regułowy buduje formularze tylko dla klientów", "the rule-based planner builds forms for customers only"));
+        if (place.Entity != "customers") return Task.FromResult(Generic(catalog, place, ctx));
         var t = Normalize(intent);
-        var create = place.Target != AnchorTargets.RowAction;
+        var create = !place.Edit;
+        var alternative = Has(t, "alternatyw", "alternative", "dodatkow", "additional");
         var contact = Has(t, "kontakt", "contact", "osob", "person", "przedstawiciel");
         var billing = Has(t, "faktur", "billing", "invoice");
-        var address = billing || Has(t, "adres", "address");
+        var address = billing || alternative || Has(t, "adres", "address");
         var companiesOnly = billing && Has(t, "firm", "compan", "business");
         var nip = Has(t, "nip", "tax id", "taxid", "vat");
         var nipRequired = nip && Has(t, "wymagan", "required", "obowiaz", "mandatory");
@@ -89,11 +89,12 @@ public sealed partial class RuleBasedPlanner : IFormPlanner, IFormFieldFiller
         {
             var ap = new JsonObject
             {
-                ["name"] = "address", ["via"] = "addresses", ["kind"] = "one", ["create"] = create,
-                ["pick"] = new JsonObject { ["field"] = "kind", ["value"] = "correspondence" },
+                ["name"] = "address", ["via"] = "addresses", ["kind"] = "one", ["create"] = create || alternative,
+                ["pick"] = new JsonObject { ["field"] = "kind", ["value"] = alternative ? "alternative" : "correspondence" },
             };
             parts.Add(ap);
-            sections.Add(Section("address", "Adres korespondencyjny", "Correspondence address", "address", new JsonArray
+            sections.Add(Section("address", alternative ? "Adres alternatywny" : "Adres korespondencyjny",
+                alternative ? "Alternative address" : "Correspondence address", "address", new JsonArray
             {
                 Field("street"), Field("postalCode", Rule("postalCodePL")), Field("city"),
             }));
@@ -130,8 +131,8 @@ public sealed partial class RuleBasedPlanner : IFormPlanner, IFormFieldFiller
             cmds.Add(new JsonObject { ["name"] = "checkDuplicates", ["on"] = "change", ["field"] = "contact.email", ["args"] = args, ["into"] = new JsonObject() });
         }
 
-        var title = create ? "Szybkie dodanie klienta" : contact || address ? "Kontakt z adresem" : "Edycja klienta";
-        var titleEn = create ? "Quick add customer" : contact || address ? "Contact with address" : "Edit customer";
+        var title = create ? "Szybkie dodanie klienta" : alternative ? "Adres alternatywny" : contact || address ? "Kontakt z adresem" : "Edycja klienta";
+        var titleEn = create ? "Quick add customer" : alternative ? "Alternative address" : contact || address ? "Contact with address" : "Edit customer";
         var spec = new JsonObject
         {
             ["title"] = title, ["titleEn"] = titleEn, ["icon"] = create ? "people" : "edit",
@@ -143,6 +144,38 @@ public sealed partial class RuleBasedPlanner : IFormPlanner, IFormFieldFiller
     }
 
     private static string Localize(UserContext ctx, string pl, string en) => ctx.English ? en : pl;
+
+    /// <summary>
+    /// Any other entity: one section with the root's fields from the catalog (masked ones left out); a create form requires
+    /// the enums and the first text field. Lookups stay in (the dialog shows a search box for them).
+    /// </summary>
+    private static JsonElement Generic(CatalogView catalog, FormPlanContext place, UserContext ctx)
+    {
+        var root = catalog.Entities.FirstOrDefault(e => e.Name == place.Entity)
+            ?? throw new PlannerRefusedException(Localize(ctx, "tej encji nie ma w katalogu", "this entity is not in the catalog"));
+        var firstText = root.Fields.FirstOrDefault(f => f.Type == "text" && !f.Masked)?.Path;
+        var fields = new JsonArray();
+        foreach (var f in root.Fields.Where(f => !f.Masked).Take(12))
+        {
+            var field = new JsonObject { ["field"] = f.Path };
+            if (!place.Edit && (f.Type == "enum" || f.Path == firstText)) field["requiredWhen"] = new JsonObject { ["lit"] = true };
+            fields.Add(field);
+        }
+        var spec = new JsonObject
+        {
+            ["title"] = place.Edit ? $"Edycja: {root.Label}" : $"Nowy: {root.Label}",
+            ["icon"] = "edit",
+            ["mode"] = place.Edit ? FormModes.Edit : FormModes.Create,
+            ["root"] = new JsonObject { ["entity"] = place.Entity },
+            ["parts"] = new JsonArray(),
+            ["sections"] = new JsonArray(new JsonObject
+            {
+                ["id"] = "main", ["title"] = root.Label, ["part"] = "root", ["columns"] = fields.Count > 4 ? 2 : 1, ["fields"] = fields,
+            }),
+            ["checks"] = new JsonArray(), ["commands"] = new JsonArray(),
+        };
+        return JsonSerializer.SerializeToElement(spec);
+    }
 
     // ---------- paste and fill ----------
 

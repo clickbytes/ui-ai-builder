@@ -13,7 +13,8 @@ namespace Alive.Core.Forms;
 /// What the client and engine know about one field of a form, for one role. Key in <see cref="FormValidationResult.States"/>:
 /// <c>part.field</c> (<c>root.name</c>). <see cref="Type"/> is text|number|date|enum|bool. <see cref="Label"/> is in the
 /// user's language. <see cref="ReadOnly"/> is the STATIC state (role, readOnly flag, compute, mask); readOnlyWhen is dynamic.
-/// <see cref="Required"/> is true only for a literal-true requiredWhen.
+/// <see cref="Required"/> is true only for a literal-true requiredWhen. <see cref="Lookup"/> names the entity a foreign-key
+/// field points at (the UI shows a search box over it); null for other fields or when the role cannot read that entity.
 /// </summary>
 public sealed record FieldState(
     string Type,
@@ -23,7 +24,8 @@ public sealed record FieldState(
     string? MaskValue,
     string? Reason,
     IReadOnlyList<EnumValue>? Values,
-    bool Required);
+    bool Required,
+    string? Lookup = null);
 
 /// <summary>
 /// The verdict of <see cref="FormValidator.Validate"/>. <see cref="Reasons"/> (PL/EN, each prefixed with the path of the
@@ -139,12 +141,28 @@ public sealed class FormValidator(DataSchema schema, AccessPolicy acl, ICommandC
                     $"unknown icon '{spec.Icon}' (available: {string.Join(", ", TileIcons.All)})");
             if (spec.Mode != FormModes.Edit && spec.Mode != FormModes.Create)
                 Bad("mode", $"nieznany tryb '{spec.Mode}' (edit albo create)", $"unknown mode '{spec.Mode}' (edit or create)");
+            if (spec.Root?.Pick == true && spec.Mode != FormModes.Edit)
+                Bad("root.pick", "wyszukanie rekordu (pick) dotyczy formularza edycji", "picking the record (pick) applies to an edit form");
             if (spec.Anchor is { } a)
             {
                 if (!AnchorTargets.All.Contains(a.Target))
                     Bad("anchor", $"nieznane miejsce '{a.Target}'", $"unknown place '{a.Target}'");
                 else if (targets is not null && a.Screen is not null && targets.Find(a.Target, a.Screen, ctx) is null)
                     Bad("anchor", $"miejsce '{a.Target}' nie istnieje na ekranie '{a.Screen}'", $"the place '{a.Target}' does not exist on screen '{a.Screen}'");
+                // A ribbon form opens with no row (create) or for the one ticked row (edit); a form edits one record at a time.
+                if (a.Target == AnchorTargets.Ribbon)
+                {
+                    var selection = a.Selection ?? RibbonSelection.None;
+                    if (selection is not (RibbonSelection.None or RibbonSelection.Single))
+                        Bad("anchor", "formularz na wstążce działa bez zaznaczenia albo dla jednego wiersza",
+                            "a ribbon form works with no selection or for one ticked row");
+                    else if (selection == RibbonSelection.Single ? spec.Mode != FormModes.Edit || spec.Root?.Pick == true
+                             : spec.Mode == FormModes.Edit && spec.Root?.Pick != true)
+                        Bad("mode", "formularz dla zaznaczonego wiersza edytuje go (edit); bez zaznaczenia tworzy nowy (create) albo najpierw wyszukuje rekord (edit z root.pick)",
+                            "a form for a ticked row edits it (edit); with no selection it creates one (create) or first searches for the record (edit with root.pick)");
+                }
+                else if (a.Selection is not null)
+                    Bad("anchor", "reguła zaznaczenia dotyczy tylko przycisku na wstążce", "a selection rule applies only to a ribbon button");
             }
         }
 
@@ -290,6 +308,14 @@ public sealed class FormValidator(DataSchema schema, AccessPolicy acl, ICommandC
                         reason = P($"rola {RoleLabel()} nie może {(op == Operation.Create ? "dodawać" : "edytować")}: {Lbl(meta.Label)}",
                             $"the role {RoleLabel()} cannot {(op == Operation.Create ? "add" : "edit")} {Lbl(meta.Label)}");
                     }
+                    // A lookup needs the target entity readable: otherwise the role could not search it (read-only id).
+                    var lookup = fm.Lookup is { } target && acl.CanRead(ctx.Role, target) ? target : null;
+                    if (fm.Lookup is not null && lookup is null && !ro)
+                    {
+                        ro = true;
+                        reason ??= P($"rola {RoleLabel()} nie może czytać: {Lbl(schema.Find(fm.Lookup)?.Label ?? fm.Lookup)}",
+                            $"the role {RoleLabel()} cannot read {Lbl(schema.Find(fm.Lookup)?.Label ?? fm.Lookup)}");
+                    }
                     if (masked && spec.Mode == FormModes.Create && s.Part == "root" && LitTrue(f.RequiredWhen))
                         Bad(fp, $"pole '{key}' jest wymagane przy dodawaniu, ale rola {RoleLabel()} widzi je tylko zamaskowane", $"the field '{key}' is required for a create but the role {RoleLabel()} sees it only masked");
 
@@ -297,7 +323,7 @@ public sealed class FormValidator(DataSchema schema, AccessPolicy acl, ICommandC
                     var state = new FieldState(
                         fm.Type.ToString().ToLowerInvariant(), label, ro, masked, masked ? fm.MaskValue : null, reason,
                         fm.Type == FieldType.Enum ? fm.Values?.Select(v => new EnumValue(v.Value, Lbl(v.Label))).ToList() : null,
-                        LitTrue(f.RequiredWhen));
+                        LitTrue(f.RequiredWhen), lookup);
                     _states[key] = state;
                     _inForm.Add(key);
                     _entries.Add(new Entry(si, fi, s.Part, part, fm, f, state, key));

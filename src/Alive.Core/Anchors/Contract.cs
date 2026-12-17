@@ -17,16 +17,51 @@ public static class AnchorTargets
     public const string Column = "screen.column";        // a badge in each cell of a column: face "badge" + Badge rule
     public const string Selection = "screen.selection";  // toolbar for ticked rows: one-off action over $rows
     public const string Menu = "menu";                   // a saved view as a menu item
+    public const string Ribbon = "screen.ribbon";        // a button on the screen's command bar that opens a dialog
 
-    public static readonly string[] All = [Board, Banner, RowDetail, RowAction, Column, Selection, Menu];
+    public static readonly string[] All = [Board, Banner, RowDetail, RowAction, Column, Selection, Menu, Ribbon];
+
+    /// <summary>
+    /// The place whose rules an anchored item follows. A ribbon button takes the shape of its selection rule: with no
+    /// rows it is like a banner tile (the screen's list), with one ticked row like a row panel ($row), with ticked rows
+    /// like a selection action ($rows). Every other place is its own shape.
+    /// </summary>
+    public static string Shape(Anchor anchor) => anchor.Target != Ribbon ? anchor.Target : anchor.Selection switch
+    {
+        RibbonSelection.Single => RowDetail,
+        RibbonSelection.Multiple => Selection,
+        _ => Banner,
+    };
+
+    /// <summary>True when the item reads rows the server binds per request ($row or $rows).</summary>
+    public static bool IsRowBound(Anchor? anchor) => anchor is not null && Shape(anchor) is RowDetail or RowAction or Selection;
 }
 
-/// <summary>Where an item lives. <see cref="ShowWhen"/>: conditions on the anchored row (at most 3).</summary>
+/// <summary>
+/// When a ribbon button is enabled, like an enable rule of a Dynamics command bar: <see cref="None"/> always (it works
+/// on the list, or creates a record), <see cref="Single"/> with exactly one ticked row, <see cref="Multiple"/> with one
+/// or more ticked rows.
+/// </summary>
+public static class RibbonSelection
+{
+    public const string None = "none";
+    public const string Single = "single";
+    public const string Multiple = "multiple";
+
+    public static readonly string[] All = [None, Single, Multiple];
+}
+
+/// <summary>
+/// Where an item lives. <see cref="ShowWhen"/>: conditions on the anchored row (at most 3); on a ribbon button, every
+/// ticked row must meet them for the button to be enabled. <see cref="Selection"/>: ribbon buttons only
+/// (<see cref="RibbonSelection"/>; null means none).
+/// </summary>
 public sealed record Anchor
 {
     public required string Target { get; init; }
     public string? Screen { get; init; }
     public string? Field { get; init; }
+    public string? Selection { get; init; }
     public List<FilterSpec> ShowWhen { get; init; } = [];
 }
 
@@ -61,7 +96,8 @@ public sealed record BadgeValue(int RowId, string Tone, string Text);
 
 /// <summary>
 /// A place of a screen where items may be anchored. <see cref="Entity"/>: the screen's entity (the row entity).
-/// <see cref="Fields"/>: for Column targets, fields that may carry badges.
+/// <see cref="Fields"/>: for Column targets, fields that may carry badges; for the Ribbon, the selection rules the
+/// screen allows (<see cref="RibbonSelection"/>: a list with rows offers all three, a summary only none).
 /// </summary>
 public sealed record AnchorSlot(string Target, string Screen, string Entity, IReadOnlyList<string> Fields);
 

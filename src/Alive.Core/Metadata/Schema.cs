@@ -16,9 +16,18 @@ public sealed record FieldMeta(
     string Property,
     IReadOnlyList<EnumValue>? Values = null,
     string? Sensitivity = null,
-    string? MaskValue = null)
+    string? MaskValue = null,
+    bool Translated = false,
+    string? Lookup = null,
+    string? Compute = null,
+    bool Internal = false)
 {
     public bool IsTextual => Type is FieldType.Text or FieldType.Enum;
+
+    // Lookup: the target entity of a foreign-key field (an int id, e.g. contacts.customerId -> customers); forms show a
+    // search box and a write must point at a row the user may read. Compute: a form expression (JSON) that quick-create
+    // forms use as the field's computed value (e.g. absence days). Internal: set by the system, left out of quick-create
+    // forms (e.g. an absence's status).
 }
 
 /// <summary>A navigation from one entity to another, e.g. Absence.employee -> Employee.</summary>
@@ -58,6 +67,15 @@ public sealed record EntityMeta
     public string KeyProperty { get; init; } = "Id";
 
     public PeriodMeta? Period { get; init; }
+
+    /// <summary>The field that names a row (lookups, record cards); null = the first text field, else the id.</summary>
+    public string? Display { get; init; }
+
+    /// <summary>A field path shown under the name in lookups, e.g. <c>customer.name</c> for a contact.</summary>
+    public string? Detail { get; init; }
+
+    /// <summary>The naming field: <see cref="Display"/>, else the first text field, else <c>id</c>.</summary>
+    public string DisplayField => Display ?? Fields.FirstOrDefault(f => f.Type == FieldType.Text)?.Name ?? "id";
 
     public FieldMeta? Field(string name) => Fields.FirstOrDefault(f => f.Name == name);
     public RelationMeta? Relation(string name) => Relations.FirstOrDefault(r => r.Name == name);
@@ -140,6 +158,11 @@ public sealed class DataSchema
                 foreach (var n in new[] { period.From, period.To })
                     if (e.Field(n) is not { Type: FieldType.Date })
                         problems.Add($"{e.Name}: period field '{n}' is not a date field");
+            foreach (var f in e.Fields.Where(f => f.Lookup is not null))
+                if (Find(f.Lookup!) is null || f.Type != FieldType.Number)
+                    problems.Add($"{e.Name}.{f.Name}: a lookup must be a number field pointing at a known entity");
+            foreach (var p in new[] { e.Display, e.Detail })
+                if (p is not null && Resolve(e, p) is null) problems.Add($"{e.Name}: no field path '{p}'");
             foreach (var f in e.Fields.Where(f => f.Type == FieldType.Enum))
                 if (f.Values is not { Count: > 0 })
                     problems.Add($"{e.Name}.{f.Name}: enum without values");

@@ -1,0 +1,46 @@
+/* Record card side panel (record.js) and the row link of built-in tables (screens.js). Loaded after forms.css. */
+.rc-panel {
+  position: fixed; top: 48px; right: 0; bottom: 0; width: 420px; max-width: 100vw; box-sizing: border-box;
+  display: flex; flex-direction: column; background: var(--panel); color: var(--text);
+  border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(15, 23, 42, .12); outline: none;
+}
+.rc-head { display: flex; align-items: flex-start; gap: 8px; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+.rc-heading { flex: 1; min-width: 0; }
+.rc-entity { font-size: 12px; color: var(--muted); }
+.rc-title { margin: 2px 0 0; font-size: 17px; line-height: 1.25; color: var(--text); overflow-wrap: anywhere; }
+.rc-back, .rc-close { flex: none; padding: 2px 8px; line-height: 1.4; background: var(--panel); color: var(--muted); border: 1px solid var(--line); }
+.rc-body { flex: 1; overflow-y: auto; padding: 12px 16px 24px; }
+.rc-section { margin-bottom: 18px; }
+.rc-section > h3 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.rc-muted { color: var(--muted); }
+.rc-parents { list-style: none; margin: 0; padding: 0; }
+.rc-parents li { margin: 0 0 4px; }
+.rc-link {
+  padding: 0; border: none; background: none; color: var(--accent); text-align: left; text-decoration: underline; cursor: pointer;
+}
+.rc-fields { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0, 1fr); gap: 4px 12px; margin: 0; font-size: 13px; }
+.rc-fields dt { color: var(--muted); }
+.rc-fields dd { margin: 0; overflow-wrap: anywhere; }
+.rc-related { border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; padding: 0 10px 8px; background: var(--panel); }
+.rc-related > summary { padding: 8px 0; font-weight: 600; color: var(--text); }
+.rc-count {
+  display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 10px; font-size: 11px; font-weight: 600;
+  vertical-align: middle; color: var(--accent); background: var(--accent-bg);
+}
+.rc-actions { margin: 2px 0 6px; }
+.rc-add { padding: 3px 9px; font-size: 12px; color: var(--accent); background: var(--panel); border: 1px solid var(--line); }
+.rc-table-wrap { overflow-x: auto; }
+.rc-table { width: 100%; font-size: 12.5px; }
+.rc-table th, .rc-table td { padding: 4px 6px; text-align: left; }
+.rc-table th { background: transparent; }
+.rc-row { cursor: pointer; }
+.rc-row:hover td, .rc-row:focus td { background: var(--accent-bg); }
+.rc-row:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rc-empty, .rc-more { padding: 4px 0; font-size: 12px; color: var(--muted); }
+.record-link {
+  margin-left: 6px; padding: 0 4px; border: none; background: none; color: var(--accent); font-size: 12px; line-height: 1; cursor: pointer;
+}
+.record-link:hover { text-decoration: underline; }
+@media (max-width: 520px) {
+  .rc-panel { width: 100%; }
+}

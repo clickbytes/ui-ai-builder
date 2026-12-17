@@ -179,6 +179,18 @@ public sealed partial class TileEngine
                 $"Lives in: list {list}, in the column {column}, in each row."),
             AnchorTargets.Selection => Localizer.Pick(ctx,
                 $"Żyje w: lista {list}, na pasku zaznaczonych wierszy.", $"Lives in: list {list}, in the toolbar of ticked rows."),
+            AnchorTargets.Ribbon => (anchor.Selection ?? RibbonSelection.None) switch
+            {
+                RibbonSelection.Single => Localizer.Pick(ctx,
+                    $"Żyje w: wstążka listy {list}; przycisk otwiera okno dla jednego zaznaczonego wiersza.",
+                    $"Lives in: the ribbon of the list {list}; the button opens a dialog for one ticked row."),
+                RibbonSelection.Multiple => Localizer.Pick(ctx,
+                    $"Żyje w: wstążka listy {list}; przycisk otwiera okno dla zaznaczonych wierszy.",
+                    $"Lives in: the ribbon of the list {list}; the button opens a dialog for the ticked rows."),
+                _ => Localizer.Pick(ctx,
+                    $"Żyje w: wstążka listy {list}; przycisk otwiera okno, bez zaznaczania wierszy.",
+                    $"Lives in: the ribbon of the list {list}; the button opens a dialog, no rows need ticking."),
+            },
             AnchorTargets.Menu when list.Length == 0 => Localizer.Pick(ctx, "Żyje w: menu.", "Lives in: the menu."),
             AnchorTargets.Menu => Localizer.Pick(ctx, $"Żyje w: menu, pozycja {list}.", $"Lives in: the menu, item {list}."),
             _ => Localizer.Pick(ctx, $"Żyje w: {anchor.Target}.", $"Lives in: {anchor.Target}."),
@@ -224,7 +236,7 @@ public sealed partial class TileEngine
             case JsonValueKind.False:
                 return Localizer.Pick(ctx, "nie", "no");
             case JsonValueKind.Object when DateValue.TryParam(value, out var param):
-                var label = view.Parameters.TryGetValue(param ?? "", out var p) && p.Label is { } l ? l : param ?? "";
+                var label = view.Parameters.TryGetValue(param ?? "", out var p) && p.Label is { } l ? L(l, ctx) : param ?? "";
                 return Localizer.Pick(ctx, $"parametr „{label}”", $"parameter “{label}”");
             case JsonValueKind.Object:
                 return string.Join(" – ", value.EnumerateObject().Select(bound => Value(bound.Value, view, ctx, field)));
@@ -252,7 +264,7 @@ public sealed partial class TileEngine
         }
         if (field?.Field.Type == FieldType.Enum && field.Field.Values?.FirstOrDefault(v => v.Value == text) is { } option)
             return L(option.Label, ctx);
-        return text;
+        return field?.Field.Translated == true ? L(text, ctx) : text;
     }
 
     private string FaceLine(TileSpec tile, EntityMeta root, UserContext ctx)
@@ -262,9 +274,9 @@ public sealed partial class TileEngine
         {
             "counter" => Localizer.Pick(ctx,
                 "Tarcza: licznik wierszy" + (face.Unit is null ? "" : $" ({face.Unit})"),
-                "Face: row counter" + (face.Unit is null ? "" : $" ({face.Unit})")),
+                "Face: row counter" + ((face.UnitEn ?? face.Unit) is { } u ? $" ({u})" : "")),
             "sentence" => Localizer.Pick(ctx,
-                $"Tarcza: zdanie „{face.Template}”", $"Face: sentence “{face.Template}”"),
+                $"Tarcza: zdanie „{face.Template}”", $"Face: sentence “{face.TemplateEn ?? face.Template}”"),
             "bars" => Localizer.Pick(ctx,
                 "Tarcza: słupki, pięć największych grup", "Face: bars, the five largest groups"),
             "countdown" => Localizer.Pick(ctx,

@@ -24,6 +24,7 @@
 import { api, h, friendlyError, toast, session, ApiError } from './core.js';
 import { t, getLang } from './i18n.js';
 import { openFormDialog } from './forms-dialog.js';
+import { openTileDialog } from './tiles-dialog.js';
 
 const BUILD_KEY = 'alive.build';
 const WAND = '✨';
@@ -37,6 +38,8 @@ let attached = null;       // the screen on show: { screenId, title, root, colum
 let selBar = null;         // the selection toolbar of the screen on show
 let selection = { screenId: null, ids: new Set() }; // ticked rows of one screen (kept while the screen is shown)
 const buildListeners = new Set();
+const selectionListeners = new Set();
+const ribbonSamples = new Map(); // login|lang|tile id -> the rows a ribbon draft was built on (its dialog opens with them)
 let build = localStorage.getItem(BUILD_KEY) === '1';
 
 // ---------- public API ----------
@@ -81,6 +84,43 @@ export function onBuildModeChange(fn) {
   return () => buildListeners.delete(fn);
 }
 
+/** The ticked rows of the screen on show (ids, in ticking order). */
+export function selectedIds(screenId) {
+  return selection.screenId === screenId ? [...selection.ids] : [];
+}
+
+/** Calls fn() after each change of the ticked rows and after each decoration of a screen. Returns an unsubscribe. */
+export function onSelection(fn) {
+  selectionListeners.add(fn);
+  return () => selectionListeners.delete(fn);
+}
+
+/** The rows a ribbon draft was built on (null when unknown, e.g. after a reload). */
+export function ribbonSample(tileId) {
+  return ribbonSamples.get(`${contextKey()}|${Number(tileId)}`) ?? null;
+}
+
+/** The ribbon's ✨: the wand for a new ribbon button on the screen on show. */
+export function openRibbonWand(screenId) {
+  if (attached?.screenId !== screenId || !attached.root.isConnected) return;
+  openWandDialog(placeOf(attached, 'ribbon'));
+}
+
+function fireSelection() {
+  for (const fn of selectionListeners) {
+    try { fn(); } catch (e) { console.error('anchors: selection listener failed', e); }
+  }
+}
+
+/** A screen whose ribbon has commands for ticked rows always shows its checkboxes (like a Dynamics grid). */
+function needsTicks(screenId) {
+  const data = lastAnchors(screenId);
+  if (!data) return false;
+  const ribbon = Array.isArray(data.ribbon) ? data.ribbon : [];
+  return ribbon.some((b) => b.selection && b.selection !== 'none')
+    || (Array.isArray(data.rowForms) && data.rowForms.length > 0);
+}
+
 /**
  * The ticked rows of a screen, for table.js checkboxes. Checkboxes show in build mode or while rows are ticked;
  * null means no checkboxes. Ticks of another screen are dropped, ticks of rows no longer in the result are pruned.
@@ -89,7 +129,7 @@ export function selectionFor(screenId, rows) {
   if (selection.screenId !== screenId) selection = { screenId, ids: new Set() };
   const live = new Set(rows.map((r) => r._id));
   for (const id of [...selection.ids]) if (!live.has(id)) selection.ids.delete(id);
-  if (!build && selection.ids.size === 0) return null;
+  if (!build && selection.ids.size === 0 && !needsTicks(screenId)) return null;
   return { ids: selection.ids, onChange: onSelectionChange };
 }
 
@@ -116,9 +156,15 @@ export async function attachScreen({ screenId, title, root, result, refresh = fa
     if (attached !== view || !root.isConnected || !resp) return;
     view.slots = Array.isArray(resp.slots) ? resp.slots : [];
     view.selectionActions = Array.isArray(resp.selectionActions) ? resp.selectionActions : [];
+    // The first answer may show that the ribbon needs ticks: draw the checkboxes (once; the next pass has them).
+    if (rerender && needsTicks(screenId) && root.querySelector('table') && !root.querySelector('td.check')) {
+      rerender();
+      return;
+    }
     decorate(view);
     decorateMenu();
     updateSelectionBar();
+    fireSelection();
     try {
       renderers.onScreenLoaded?.(screenId, resp, root.querySelector('table'), root);
     } catch (e) { console.error('anchors: onScreenLoaded failed', e); }
@@ -220,6 +266,13 @@ function placeOf(view, kind, extra = {}) {
     }
     case 'selection':
       return { ...base, kind, rowIds: [...selection.ids] };
+    case 'ribbon': {
+      // The selection rule starts from the ticks: none, one row, or several.
+      const rowIds = [...selection.ids];
+      const allowed = (findSlot(view.slots, 'screen.ribbon', 'single') ? ['none', 'single', 'multiple'] : ['none']);
+      const wanted = rowIds.length === 0 ? 'none' : rowIds.length === 1 ? 'single' : 'multiple';
+      return { ...base, kind, rowIds, selection: allowed.includes(wanted) ? wanted : 'none', selections: allowed };
+    }
     default:
       return { ...base, kind: 'banner' };
   }
@@ -229,8 +282,9 @@ function placeOf(view, kind, extra = {}) {
 
 function onSelectionChange() {
   updateSelectionBar();
+  fireSelection();
   // Unticking the last row outside build mode removes the checkboxes again.
-  if (!build && selection.ids.size === 0) attached?.rerender?.();
+  if (!build && selection.ids.size === 0 && !needsTicks(attached?.screenId)) attached?.rerender?.();
 }
 
 function updateSelectionBar() {
@@ -269,8 +323,9 @@ function decorateMenu() {
   if (!findSlot(slots, 'menu')) return;
   for (const head of menu.querySelectorAll('h3')) {
     if (head.querySelector('.anchor-point')) continue;
-    const section = textOf(head);
-    head.append(pointButton(() => openWandDialog({ kind: 'menu', screenId: null, screenTitle: '', slots, section })));
+    const section = head.dataset.section ?? textOf(head);
+    const sectionLabel = textOf(head);
+    head.append(pointButton(() => openWandDialog({ kind: 'menu', screenId: null, screenTitle: '', slots, section, sectionLabel })));
   }
 }
 
@@ -379,6 +434,7 @@ function cancelledNote() {
 
 /** The form choice is offered where the server builds forms: a row ⋯ menu, the banner above a list, the menu. */
 function formCapable(place) {
+  if (place.kind === 'ribbon') return place.selection !== 'multiple';
   return place.kind === 'banner' || place.kind === 'menu'
     || (place.kind === 'row' && !!findSlot(place.slots, 'screen.row.action'));
 }
@@ -388,6 +444,7 @@ function formAnchorOf(place) {
   switch (place.kind) {
     case 'row': return { target: 'screen.row.action', screen: place.screenId, rowId: place.rowId };
     case 'banner': return { target: 'screen.banner', screen: place.screenId };
+    case 'ribbon': return { target: 'screen.ribbon', screen: place.screenId, selection: place.selection, rowIds: place.rowIds };
     // The menu has no screen of its own; the server takes the root entity from the screen on show.
     case 'menu': return { target: 'menu', screen: shownScreen()?.screenId ?? null, section: place.section };
     default: return { target: 'board', screen: null };
@@ -395,6 +452,7 @@ function formAnchorOf(place) {
 }
 
 function formSuggestionKeys(place) {
+  if (place.kind === 'ribbon') return place.selection === 'single' ? ['wand.fsRow1', 'wand.fsRow2'] : ['wand.fsBanner1', 'wand.fsBanner2'];
   switch (place.kind) {
     case 'row': return ['wand.fsRow1', 'wand.fsRow2'];
     case 'banner': return ['wand.fsBanner1', 'wand.fsBanner2'];
@@ -422,6 +480,7 @@ function currentSlot(place, rowTarget) {
     case 'column': return findSlot(place.slots, 'screen.column', place.field);
     case 'banner': return findSlot(place.slots, 'screen.banner');
     case 'selection': return findSlot(place.slots, 'screen.selection');
+    case 'ribbon': return findSlot(place.slots, 'screen.ribbon', place.selection);
     case 'menu': return findSlot(place.slots, 'menu');
     default: return null;
   }
@@ -429,7 +488,7 @@ function currentSlot(place, rowTarget) {
 
 /** The context chip's removal: row, column and selection fall back to the screen, the screen to the board. */
 function fallbackPlace(place) {
-  if (['row', 'column', 'selection'].includes(place.kind) && findSlot(place.slots, 'screen.banner')) {
+  if (['row', 'column', 'selection', 'ribbon'].includes(place.kind) && findSlot(place.slots, 'screen.banner')) {
     return { ...place, kind: 'banner' };
   }
   return { kind: 'board', slots: [] };
@@ -441,7 +500,8 @@ function chipText(place) {
     case 'column': return t('wand.column', { label: place.fieldLabel });
     case 'banner': return t('wand.screen', { title: place.screenTitle });
     case 'selection': return t('wand.selectedChip', { n: place.rowIds.length });
-    case 'menu': return t('wand.menu', { section: place.section });
+    case 'ribbon': return t('wand.ribbon', { title: place.screenTitle });
+    case 'menu': return t('wand.menu', { section: place.sectionLabel ?? place.section });
     default: return t('wand.board');
   }
 }
@@ -453,6 +513,7 @@ function anchorOf(place, rowTarget) {
     case 'column': return { target: 'screen.column', screen: place.screenId, field: place.field };
     case 'banner': return { target: 'screen.banner', screen: place.screenId };
     case 'selection': return { target: 'screen.selection', screen: place.screenId, rowIds: place.rowIds };
+    case 'ribbon': return { target: 'screen.ribbon', screen: place.screenId, selection: place.selection, rowIds: place.rowIds };
     case 'menu': return { target: 'menu', screen: null, section: place.section };
     default: return { target: 'board', screen: null };
   }
@@ -475,8 +536,24 @@ function errorBox(e) {
   return h('div', { class: 'notice error' }, friendlyError(e));
 }
 
+// Words that ask to change data (add, create, edit, request): the ribbon's "let the copilot decide" tries a form first.
+const WRITE_WORDS = /(dodaj|dodawan|utw[oó]rz|now[yaeiy]|zmie[nń]|edytuj|popraw|zg[lł]o[sś]|wpisz|zapisz|uzupe[lł]n|\badd|creat|\bnew\b|edit|chang|updat|request|register|fill)/i;
+
+/** "Here you can": what the role may read, add, change and do around the screen (GET .../anchors capabilities). */
+function capabilitiesBox(screenId) {
+  const caps = lastAnchors(screenId)?.capabilities;
+  if (!caps) return null;
+  const line = (key, list) => (Array.isArray(list) && list.length
+    ? h('li', {}, t(key, { list: list.map(String).join(', ') })) : null);
+  const items = [line('wand.canRead', caps.read), line('wand.canCreate', caps.create),
+    line('wand.canUpdate', caps.update), line('wand.canActions', caps.actions)].filter(Boolean);
+  if (!items.length) return null;
+  return h('details', { class: 'wand-caps' }, h('summary', {}, t('wand.canHere')), h('ul', {}, items));
+}
+
 function openWandDialog(place) {
-  const state = { place, rowTarget: pickRowTarget(place), kind: 'tile', busy: false }; // kind: tile | form
+  // kind: tile | form | auto (ribbon only: the copilot picks a form for words that change data, else a dialog)
+  const state = { place, rowTarget: pickRowTarget(place), kind: place.kind === 'ribbon' ? 'auto' : 'tile', busy: false };
 
   const textarea = h('textarea', { rows: 3, maxlength: '500', placeholder: t('wand.placeholder') });
   const ctxBox = h('div', { class: 'wand-ctx' });
@@ -495,14 +572,15 @@ function openWandDialog(place) {
         closeBtn),
       h('div', { class: 'dlg-body' },
         ctxBox,
-        h('p', { class: 'muted wand-hint' }, t('wand.hint')),
+        h('p', { class: 'muted wand-hint' }, t(place.kind === 'ribbon' ? 'wand.whatFirst' : 'wand.hint')),
+        place.kind === 'ribbon' ? capabilitiesBox(place.screenId) : null,
         form,
         out)));
 
   function setPlace(next) {
     state.place = next;
     state.rowTarget = pickRowTarget(next);
-    if (!formCapable(next)) state.kind = 'tile';
+    if (!formCapable(next) && state.kind === 'form') state.kind = next.kind === 'ribbon' ? 'auto' : 'tile';
     renderAll();
   }
 
@@ -510,8 +588,16 @@ function openWandDialog(place) {
     return state.kind === 'form' && formCapable(state.place) ? t('wand.buildForm') : t('wand.build');
   }
 
+  /** The kinds to try, in order: one for a chosen kind; for "auto", a form first when the words change data. */
+  function kindsToTry(intent) {
+    if (state.kind !== 'auto') return [state.kind === 'form' && formCapable(state.place) ? 'form' : 'tile'];
+    if (!formCapable(state.place)) return ['tile'];
+    return WRITE_WORDS.test(intent) ? ['form', 'tile'] : ['tile', 'form'];
+  }
+
   function renderKind() {
-    if (!formCapable(state.place)) { kindBox.replaceChildren(); return; }
+    const ribbon = state.place.kind === 'ribbon';
+    if (!formCapable(state.place) && !ribbon) { kindBox.replaceChildren(); return; }
     const option = (kind, label) => h('button', {
       type: 'button',
       'aria-pressed': String(state.kind === kind),
@@ -519,8 +605,9 @@ function openWandDialog(place) {
     }, label);
     kindBox.replaceChildren(
       h('span', { class: 'muted' }, t('wand.kindLabel')),
-      option('tile', t('wand.kindTile')),
-      option('form', t('wand.kindForm')));
+      ribbon ? option('auto', t('wand.kindAuto')) : null,
+      option('tile', t(ribbon ? 'wand.kindDialog' : 'wand.kindTile')),
+      formCapable(state.place) ? option('form', t('wand.kindForm')) : null);
   }
 
   function renderCtx() {
@@ -538,6 +625,18 @@ function openWandDialog(place) {
 
   function renderChoice() {
     const place = state.place;
+    if (place.kind === 'ribbon') {
+      // The enable rule of the button: always, for one ticked row, for the ticked rows.
+      const option = (sel, label) => h('button', {
+        type: 'button',
+        'aria-pressed': String(place.selection === sel),
+        onclick: () => setPlace({ ...place, selection: sel }),
+      }, label);
+      const labels = { none: t('wand.selNone'), single: t('wand.selSingle'), multiple: t('wand.selMultiple') };
+      choiceBox.replaceChildren(h('span', { class: 'muted' }, t('wand.selLabel')),
+        ...(place.selections || ['none']).map((s) => option(s, labels[s])));
+      return;
+    }
     const both = place.kind === 'row'
       && findSlot(place.slots, 'screen.row.detail') && findSlot(place.slots, 'screen.row.action');
     // A form always goes to the row menu, so the panel-or-action choice is for tiles only.
@@ -554,7 +653,7 @@ function openWandDialog(place) {
   }
 
   function renderSuggestions() {
-    if (state.kind === 'form' && formCapable(state.place)) {
+    if (state.kind === 'form' && formCapable(state.place) && state.place.kind !== 'ribbon') {
       const forms = formSuggestionKeys(state.place).map((k) => t(k));
       suggBox.replaceChildren(
         h('div', { class: 'muted' }, t('wand.suggestions')),
@@ -588,7 +687,8 @@ function openWandDialog(place) {
     button.disabled = on;
     textarea.disabled = on;
     closeBtn.disabled = on;
-    for (const b of kindBox.querySelectorAll('button')) b.disabled = on;
+    // Every choice is frozen while the copilot works: the reasons and retries must match the place that was tried.
+    for (const b of [...kindBox.querySelectorAll('button'), ...choiceBox.querySelectorAll('button'), ...ctxBox.querySelectorAll('button')]) b.disabled = on;
     button.textContent = on ? t('wand.building') : labelFor();
   }
 
@@ -645,32 +745,85 @@ function openWandDialog(place) {
       out.replaceChildren(h('div', { class: 'notice' }, t('compose.empty')));
       return;
     }
-    if (state.kind === 'form' && formCapable(state.place)) return buildForm(intent);
+    const kinds = kindsToTry(intent);
+    const failures = [];
+    for (const kind of kinds) {
+      let r;
+      // A failure after the copilot answered (opening the draft) is reported like a refusal, never left unhandled.
+      try { r = kind === 'form' ? await buildForm(intent) : await buildTile(intent); } catch (e) { r = e; }
+      if (r === 'done') return;
+      if (r === 'cancelled') { out.replaceChildren(cancelledNote()); return; }
+      failures.push(r);
+    }
+    showFailures(failures, kinds);
+  }
+
+  /**
+   * Every try failed: the reasons of each (the first is the most relevant) and, on the ribbon, buttons that try again
+   * with another kind or another selection rule.
+   */
+  function showFailures(failures, kinds) {
+    const boxes = failures.map((f, i) => h('div', {},
+      failures.length > 1 && i > 0 ? h('div', { class: 'muted' }, t('wand.triedOther')) : null,
+      errorBox(f)));
+    const place = state.place;
+    const alts = [];
+    if (place.kind === 'ribbon') {
+      const retry = (label, change) => h('button', {
+        type: 'button', class: 'chip',
+        onclick: () => { change(); renderAll(); build(); },
+      }, label);
+      if (!kinds.includes('form') && formCapable(place)) alts.push(retry(t('wand.altForm'), () => { state.kind = 'form'; }));
+      if (!kinds.includes('tile')) alts.push(retry(t('wand.altDialog'), () => { state.kind = 'tile'; }));
+      const labels = { none: 'wand.altNone', single: 'wand.altSingle', multiple: 'wand.altMultiple' };
+      for (const sel of place.selections || []) {
+        if (sel === place.selection) continue;
+        alts.push(retry(t(labels[sel]), () => { state.place = { ...state.place, selection: sel }; state.kind = 'auto'; }));
+      }
+    }
+    out.replaceChildren(...boxes, alts.length
+      ? h('div', { class: 'wand-alts' }, h('div', { class: 'muted' }, t('wand.tryInstead')), h('div', { class: 'row chips' }, alts))
+      : null);
+  }
+
+  /** A tile (or ribbon dialog). Resolves 'done', 'cancelled' or the failure (an error) for the caller to report. */
+  async function buildTile(intent) {
     const anchor = anchorOf(state.place, state.rowTarget);
     const r = await runBuild('tile', '/api/copilot/anchor', { intent, anchor });
-    if (r.cancelled) { out.replaceChildren(cancelledNote()); return; }
-    if (r.failure) { out.replaceChildren(errorBox(r.failure)); return; }
+    if (r.cancelled) return 'cancelled';
+    if (r.failure) return r.failure;
     const resp = r.value;
     out.replaceChildren();
+    if (anchor.target === 'screen.ribbon' && resp?.tile?.id != null) {
+      // A ribbon draft: its button appears on the ribbon, and its dialog opens at once on the rows it was built on.
+      const screenId = anchor.screen;
+      const selected = Array.isArray(resp.selected) ? resp.selected : [];
+      ribbonSamples.set(`${contextKey()}|${Number(resp.tile.id)}`, selected);
+      dlg.close();
+      reloadAnchors(screenId);
+      openTileDialog({ id: resp.tile.id, ribbon: { screenId, selected }, onChanged: () => reloadAnchors(screenId) });
+      return 'done';
+    }
     if (renderers.anchorDraft) {
       try {
         // true = the renderer drew the draft in place; false = the dialog shows its own summary.
         if (renderers.anchorDraft(resp, anchor) !== false) {
           dlg.close();
-          return;
+          return 'done';
         }
       } catch (e) {
         toast(friendlyError(e), true);
       }
     }
     showDraft(resp);
+    return 'done';
   }
 
   /** A form: the draft opens in the form dialog (its preview); without a preview the dialog shows the summary. */
   async function buildForm(intent) {
     const r = await runBuild('form', '/api/copilot/form', { intent, anchor: formAnchorOf(state.place) });
-    if (r.cancelled) { out.replaceChildren(cancelledNote()); return; }
-    if (r.failure) { out.replaceChildren(errorBox(r.failure)); return; }
+    if (r.cancelled) return 'cancelled';
+    if (r.failure) return r.failure;
     const resp = r.value;
     out.replaceChildren();
     if (resp?.preview) {
@@ -678,9 +831,10 @@ function openWandDialog(place) {
       openFormDialog({
         id: resp.form.id, draft: resp.preview, notes: resp.notes, onSaved: () => afterFormSaved(resp.form),
       });
-      return;
+      return 'done';
     }
     showFormSummary(resp);
+    return 'done';
   }
 
   function showFormSummary(resp) {

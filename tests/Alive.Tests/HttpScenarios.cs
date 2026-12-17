@@ -78,7 +78,7 @@ public sealed class HttpScenarios : IAsyncLifetime
     {
         var (status, body) = await Send("piotr", HttpMethod.Post, "/api/copilot", new { intent = "pokaż osoby na urlopie wypoczynkowym i macierzyńskim" });
         Assert.Equal(HttpStatusCode.UnprocessableEntity, status);
-        Assert.Contains("niewidoczne", body["reasons"]![0]!.GetValue<string>());
+        Assert.Contains("not visible", body["reasons"]![0]!.GetValue<string>()); // the server answers in English by default
     }
 
     [Fact]

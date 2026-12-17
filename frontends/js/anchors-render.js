@@ -4,6 +4,7 @@
 //  - row ⋯ menu: the row actions that apply to the row -> preview -> confirm -> execute -> undo toast
 //  - banner: a strip of mini tile cards above the table; a click opens the tile dialog
 //  - selection bar: saved selection actions over the ticked rows (selection/preview -> confirm -> execute)
+//  - ribbon: the command bar under the title (ribbon.js), with the create forms
 //  - menu: anchored items under their section in the left menu (GET /api/menu/anchors, via anchors-wand.js)
 //  - drafts (anchorDraft): a dashed outline, "szkic / draft", Add (save) and Discard (delete)
 // Hooks come from anchors-wand.js. Server strings only enter the DOM as text (h() uses textContent).
@@ -13,7 +14,8 @@ import { faceNode, icon, tileCard } from './tiles-faces.js';
 import { showUndoToast } from './tiles-actions.js';
 import { tableView } from './table.js';
 import { openTileDialog } from './tiles-dialog.js';
-import { formRowItems, formPopItems, formRowCells, formBannerBar } from './forms-anchors.js'; // N7 forms (plain calls: the hooks below are taken)
+import { formRowItems, formPopItems, formRowCells } from './forms-anchors.js'; // N7 forms (plain calls: the hooks below are taken)
+import { ribbonNode } from './ribbon.js';
 import {
   registerAnchorRenderers, reloadAnchors, reloadMenu, repaintScreen, shownScreen, isBuildMode,
 } from './anchors-wand.js';
@@ -159,10 +161,10 @@ function paintScreen(screenId, resp, root) {
   const table = root.querySelector('table');
   const fields = fieldsOf(resp, drafts);
 
-  // Above the table: the banner strip, the column draft bars, and the selection drafts without a bar.
+  // Under the title: the ribbon (command bar; the create forms live there). Above the table: the banner strip, the
+  // column draft bars, and the selection drafts without a bar.
+  const ribbon = ribbonNode(screenId, resp);
   const zone = h('div', { class: 'anchor-zone' });
-  const bannerForms = formBannerBar(resp);
-  if (bannerForms) zone.append(bannerForms);
   if ((resp.banner || []).length || drafts.some((d) => d.target === BANNER)) {
     zone.append(bannerStrip(screenId, resp, drafts));
   }
@@ -181,10 +183,14 @@ function paintScreen(screenId, resp, root) {
       }
     }
   }
+  const title = root.querySelector('.panel-title');
   if (zone.childElementCount) {
-    const title = root.querySelector('.panel-title');
     if (title) title.after(zone);
     else root.prepend(zone);
+  }
+  if (ribbon) {
+    if (title) title.after(ribbon);
+    else root.prepend(ribbon);
   }
 
   if (table) {
@@ -611,9 +617,9 @@ function paintMenu() {
 /** Inserts a node at the end of its section (before the next section heading); a new heading when there is none. */
 function placeMenuNode(menu, section, node) {
   const name = section ?? '';
-  let head = [...menu.querySelectorAll(':scope > h3')].find((hd) => textOf(hd) === name);
+  let head = [...menu.querySelectorAll(':scope > h3')].find((hd) => (hd.dataset.section ?? textOf(hd)) === name);
   if (!head) {
-    head = h('h3', { class: 'menu-anchor-head' }, name);
+    head = h('h3', { class: 'menu-anchor-head', 'data-section': name }, name);
     menu.append(head);
   }
   let next = head.nextElementSibling;

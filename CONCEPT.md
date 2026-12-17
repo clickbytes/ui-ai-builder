@@ -61,7 +61,7 @@ sentence ─► copilot (untrusted) ─► spec (JSON) ─► validator ─► e
 5. **The copilot uses structured output** (`output_config.format` with a JSON Schema built from the
    catalog slice), not forced tool use, which current models reject. The plan is flat (filter values
    as JSON text) and converted to a spec; the conversion checks nothing, the validator does.
-6. **The default copilot is local: the `opencode` CLI** with free models tried in order (user's decision,
+6. **The default copilot is the local `opencode` CLI, with remotely hosted models** with free models tried in order (user's decision,
    2026-12-16). The Claude API planner stays as an option (`claude-opus-5-5`, low effort, refusal fallback on).
    Both share one prompt (`PlanPrompt`) and one plan format.
 7. **A planner may refuse, and its refusal is an answer**, not a failure: the plan's `refusal` field becomes a

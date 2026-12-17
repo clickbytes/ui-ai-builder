@@ -84,7 +84,9 @@ internal sealed class UnitOfWork(SecureDataSource owner, IDataSource inner, Data
                     var prop = entity.ClrType.GetProperty(field.Property);
                     if (prop is null || !prop.CanWrite)
                         throw Invalid($"{entity.Name}.{name}", Localizer.Pick(ctx, "pole tylko do odczytu", "the field is read-only"));
-                    p.Sets.Add((field, prop, Convert(entity, field, prop, json, ctx)));
+                    var value = Convert(entity, field, prop, json, ctx);
+                    if (field.Lookup is { } lookup && value is int target) CheckLookup(entity, field, lookup, target, ctx);
+                    p.Sets.Add((field, prop, value));
                 }
 
             if (kind == DiffKinds.Update)
@@ -118,6 +120,16 @@ internal sealed class UnitOfWork(SecureDataSource owner, IDataSource inner, Data
             plan.Add(p);
         }
         return plan;
+    }
+
+    /// <summary>A lookup (foreign key) may only point at a row of its entity that the user may read: never at a hidden one.</summary>
+    private void CheckLookup(EntityMeta entity, FieldMeta field, string lookup, int id, UserContext ctx)
+    {
+        var target = schema.Get(lookup);
+        var row = inner.Find(target.ClrType, id);
+        if (row is null || !owner.Allows(target.Name, Operation.Read, row, ctx))
+            throw Invalid($"{entity.Name}.{field.Name}", Localizer.Pick(ctx, $"nie ma takiego rekordu: {schema.Text.L(target.Label, ctx)} #{id}",
+                $"no such record: {schema.Text.L(target.Label, ctx)} #{id}"));
     }
 
     /// <summary>ParentKey and ParentForeignKey: only a declared child relation to an earlier create or update may be written.</summary>

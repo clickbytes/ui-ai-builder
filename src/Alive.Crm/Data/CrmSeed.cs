@@ -64,11 +64,11 @@ public static class CrmSeed
         // Companies 1, 3, 4, 5 (with NIP) and two private persons, 2 and 6 (no NIP).
         (int Id, string Name, string City, string Industry, int Owner, string Kind, string TaxId)[] customers =
         [
-            (1, "Hurtownia Bałtyk", "Gdańsk", "handel", 7, CustomerKinds.Company, "5210348172"),
+            (1, "Hurtownia Bałtyk", "Gdańsk", "handel", 7, CustomerKinds.Company, "0000011179"),
             (2, "Zofia Krawczyk", "Warszawa", "spożywcza", 7, CustomerKinds.Person, ""),
-            (3, "Tatra Logistics", "Kraków", "logistyka", 8, CustomerKinds.Company, "7182654939"),
-            (4, "Odra Energia", "Wrocław", "energetyka", 8, CustomerKinds.Company, "6341029574"),
-            (5, "Warta Software", "Poznań", "IT", 6, CustomerKinds.Company, "9456172089"),
+            (3, "Tatra Logistics", "Kraków", "logistyka", 8, CustomerKinds.Company, "0000022349"),
+            (4, "Odra Energia", "Wrocław", "energetyka", 8, CustomerKinds.Company, "0000033519"),
+            (5, "Warta Software", "Poznań", "IT", 6, CustomerKinds.Company, "0000044687"),
             (6, "Wiesław Sikora", "Toruń", "produkcja", 7, CustomerKinds.Person, ""),
         ];
         foreach (var c in customers)
@@ -84,20 +84,20 @@ public static class CrmSeed
         const string DecisionMaker = ContactRoles.DecisionMaker, User = ContactRoles.User, Billing = ContactRoles.Billing;
         (int Customer, string FullName, string Email, string Role, bool Primary, string Phone, string Mobile)[] contacts =
         [
-            (1, "Adam Nowicki", "adam.nowicki@baltyk.pl", DecisionMaker, true, "+48 601 234 567", "601234568"),
-            (1, "Marek Zieliński", "marek.zielinski@zielinski-ksiegowosc.pl", Billing, false, "602-345-678", "603 456 789"),
-            (2, "Zofia Krawczyk", "zofia.krawczyk@krawczyk.pl", DecisionMaker, true, "+48 604 567 890", "604567891"),
-            (2, "Grzegorz Krawczyk", "grzegorz.krawczyk@krawczyk.pl", User, false, "605 678 901", "+48 605 678 902"),
-            (3, "Ryszard Kubiak", "ryszard.kubiak@tatra-logistics.pl", DecisionMaker, true, "+48 606 789 012", "0048 606 789 013"),
-            (3, "Magdalena Wróbel", "magdalena.wrobel@tatra-logistics.pl", User, false, "607 890 123", "+48 607 890 124"),
-            (3, "Marek Zieliński", "marek.zielinski@zielinski-ksiegowosc.pl", Billing, false, "608 901 234", "+48 608 901 235"),
-            (4, "Halina Dudek", "halina.dudek@odra-energia.pl", DecisionMaker, true, "+48 609 012 345", "609012346"),
-            (4, "Bartosz Kaczmarek", "bartosz.kaczmarek@odra-energia.pl", User, false, "610-111-222", "+48 611 222 333"),
-            (5, "Krzysztof Jankowski", "krzysztof.jankowski@warta-software.pl", DecisionMaker, true, "+48 612 333 444", "612 333 445"),
-            (5, "Natalia Adamska", "natalia.adamska@warta-software.pl", User, false, "613444555", "+48 613 444 556"),
-            (5, "Dariusz Maciejewski", "dariusz.maciejewski@warta-software.pl", Billing, false, "614-555-666", "+48614555667"),
-            (6, "Wiesław Sikora", "wieslaw.sikora@sikora.pl", DecisionMaker, true, "+48 615 666 777", "+48 615 666 778"),
-            (6, "Aleksandra Sikora", "aleksandra.sikora@sikora.pl", User, false, "616777888", "616 777 889"),
+            (1, "Adam Nowicki", "adam.nowicki@baltyk.example", DecisionMaker, true, "+48 601 234 567", "601234568"),
+            (1, "Marek Zieliński", "marek.zielinski@zielinski-ksiegowosc.example", Billing, false, "602-345-678", "603 456 789"),
+            (2, "Zofia Krawczyk", "zofia.krawczyk@krawczyk.example", DecisionMaker, true, "+48 604 567 890", "604567891"),
+            (2, "Grzegorz Krawczyk", "grzegorz.krawczyk@krawczyk.example", User, false, "605 678 901", "+48 605 678 902"),
+            (3, "Ryszard Kubiak", "ryszard.kubiak@tatra-logistics.example", DecisionMaker, true, "+48 606 789 012", "0048 606 789 013"),
+            (3, "Magdalena Wróbel", "magdalena.wrobel@tatra-logistics.example", User, false, "607 890 123", "+48 607 890 124"),
+            (3, "Marek Zieliński", "marek.zielinski@zielinski-ksiegowosc.example", Billing, false, "608 901 234", "+48 608 901 235"),
+            (4, "Halina Dudek", "halina.dudek@odra-energia.example", DecisionMaker, true, "+48 609 012 345", "609012346"),
+            (4, "Bartosz Kaczmarek", "bartosz.kaczmarek@odra-energia.example", User, false, "610-111-222", "+48 611 222 333"),
+            (5, "Krzysztof Jankowski", "krzysztof.jankowski@warta-software.example", DecisionMaker, true, "+48 612 333 444", "612 333 445"),
+            (5, "Natalia Adamska", "natalia.adamska@warta-software.example", User, false, "613444555", "+48 613 444 556"),
+            (5, "Dariusz Maciejewski", "dariusz.maciejewski@warta-software.example", Billing, false, "614-555-666", "+48614555667"),
+            (6, "Wiesław Sikora", "wieslaw.sikora@sikora.example", DecisionMaker, true, "+48 615 666 777", "+48 615 666 778"),
+            (6, "Aleksandra Sikora", "aleksandra.sikora@sikora.example", User, false, "616777888", "616 777 889"),
         ];
         var contactId = 1;
         foreach (var c in contacts)

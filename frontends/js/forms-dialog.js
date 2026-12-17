@@ -6,13 +6,16 @@
 // conflict screen. A read-only record (load: readOnly) opens with no Save and no paste-and-fill.
 // Preview and submit send every loaded row with _original: its fields as the load returned them (for the server's
 // field-level merge). _original is built from the snapshot of the load, never shown and never kept in the values.
+// A lookup field (fieldStates[k].lookup) is a combobox over the rows of its entity (lookup.js); its value is the id.
+// A picked root (form.root.pick) asks for its row first (pickRecord) and can be changed from the header.
 import { api, h, ApiError, friendlyError, toast } from './core.js';
 import { t, pick, getLang } from './i18n.js';
 import { icon } from './tiles-faces.js';
 import {
   pathOf, splitPath, isEmptyValue, fieldShell, makeInput, typeOf, fromInput, toInput, setMsg,
-  lockInput, suggestionStrip,
+  lockInput, suggestionStrip, focusInput, setAriaLabel, isDisabled, isLookup,
 } from './forms-fields.js';
+import { pickRecord } from './lookup.js';
 import {
   stepsOf, sectionsOfStep, stepOfSection, stepBar, checkStepOnServer, nextVisible, prevVisible,
 } from './forms-steps.js';
@@ -83,7 +86,7 @@ export async function openFormDialog({ id, rowId = null, onSaved = () => {}, dra
   document.body.append(dlg);
   const ctx = {
     id, rowId, onSaved, dlg, inner, head, body: loading, foot: null, mode: 'edit', readOnly: false,
-    draft: draft ? { notes: noteList(notes) } : null,
+    draft: draft ? { notes: noteList(notes) } : null, pickLabel: null,
     form: null, today: null, fieldStates: {}, values: {}, loaded: new Map(), partByName: new Map(),
     fields: new Map(), sections: [], subs: new Map(), changeCmds: new Map(),
     serverErrors: new Map(), serverNotices: [], suggestions: new Map(), cmdSeq: new Map(), cmdTimers: new Map(),
@@ -98,8 +101,21 @@ export async function openFormDialog({ id, rowId = null, onSaved = () => {}, dra
     await loadExpr();
     if (!dlg.isConnected) return;
     // A draft (POST /api/copilot/form) comes with its preview: shown as the load would show it, read-only.
-    const data = draft ? { ...draft, readOnly: true } : await api('GET', loadUrl(ctx));
+    let data = draft ? { ...draft, readOnly: true } : await api('GET', loadUrl(ctx));
     if (!dlg.isConnected) return;
+    // A picked root (form.root.pick) opened without a row: the load answers with the entity to pick from, no values.
+    if (!draft && data.pick && ctx.rowId == null) {
+      const id = await pickRecord({ entity: data.pick.entity, title: data.pick.label });
+      if (!dlg.isConnected) return;
+      if (id == null) {
+        dlg.close();
+        return;
+      }
+      ctx.rowId = id;
+      ctx.pickLabel = data.pick.label ?? null;
+      data = await api('GET', loadUrl(ctx));
+      if (!dlg.isConnected) return;
+    }
     adopt(ctx, data);
     setTitle(ctx);
     render(ctx);
@@ -181,6 +197,36 @@ function setTitle(ctx) {
   title.textContent = pick(ctx.form, 'title') || '';
   ctx.head.querySelector('.fm-draft-chip')?.remove();
   if (ctx.draft) title.after(h('span', { class: 'badge fm-draft-chip' }, t('board.draft')));
+  ctx.head.querySelector('.fm-change-root')?.remove();
+  if (ctx.form.root?.pick && !ctx.draft) {
+    title.after(h('button', { type: 'button', class: 'small fm-change-root', onclick: () => changeRoot(ctx) }, t('lookup.change')));
+  }
+}
+
+/**
+ * "Change the choice" in the header of a picked root: picks another row and loads the form on it. Edits not saved
+ * yet belong to the old row and are dropped with it. A failed load keeps the old row.
+ */
+async function changeRoot(ctx) {
+  if (ctx.busy) return;
+  const id = await pickRecord({ entity: ctx.form.root?.entity, title: ctx.pickLabel });
+  if (id == null || id === ctx.rowId || !ctx.dlg.isConnected) return;
+  const prev = ctx.rowId;
+  ctx.rowId = id;
+  try {
+    const data = await api('GET', loadUrl(ctx));
+    if (!ctx.dlg.isConnected) return;
+    adopt(ctx, data);
+    Object.assign(ctx, {
+      mode: 'edit', diff: null, diffJson: null, conflicts: null, pasteText: '',
+      serverErrors: new Map(), serverNotices: [], suggestions: new Map(),
+    });
+    setTitle(ctx);
+    render(ctx);
+  } catch (e) {
+    ctx.rowId = prev;
+    if (ctx.dlg.isConnected) toast(friendlyError(e), true);
+  }
 }
 
 /** The notes of a draft as text lines (the server's strings, never HTML). */
@@ -304,7 +350,7 @@ function fieldNode(ctx, sec, f, part, index, { compact }) {
   }
   const entry = { key: pathOf(part.name, f.field, index), part: part.name, index, field: f.field, spec: f, fstate, type, shell, section: sec, input: null };
   entry.input = makeInput(type, fstate, shell.id, () => onFieldInput(ctx, entry));
-  if (compact) entry.input.setAttribute('aria-label', label);
+  if (compact) setAriaLabel(entry.input, label);
   shell.slot.append(entry.input);
   toInput(type, entry.input, readValue(ctx, entry));
   entry.serverError = ctx.serverErrors.get(entry.key) ?? null;
@@ -614,7 +660,7 @@ function firstErrorStep(ctx, errors) {
 function focusFirstError(ctx) {
   for (const e of ctx.fields.values()) {
     if (ctx.errors.has(e.key) && !e.shell.wrap.hidden) {
-      e.input.focus?.();
+      focusInput(e.input);
       return;
     }
   }
@@ -827,9 +873,10 @@ async function fill(ctx, ta, btn) {
     for (const [path, value] of Object.entries(r?.suggestions || {})) {
       const p = splitPath(path);
       const e = p && ctx.fields.get(pathOf(p.part, p.field, p.index));
-      if (!e || e.shell.wrap.hidden || e.input.disabled) continue;
+      if (!e || e.shell.wrap.hidden || isDisabled(e.input)) continue;
       const prev = ctx.suggestions.has(e.key) ? ctx.suggestions.get(e.key).prev : readValue(ctx, e);
       const v = coerce(e.type, value);
+      if (isLookup(e.input) && !Number.isInteger(v)) continue; // a lookup takes a row id only
       ctx.suggestions.set(e.key, { prev, value: v });
       setAt(ctx, e.part, e.index, e.field, v);
       renderSuggestion(ctx, e.key);

@@ -2,6 +2,6 @@ bin/
 obj/
 *.user
 .vs/
-data/*.json
+data/
 TestResults/
 .artifacts/

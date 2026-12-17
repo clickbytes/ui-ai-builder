@@ -27,7 +27,7 @@ What exists and what is missing (from the code):
 
 Standing rules: no new tests while prototyping; a node is done when the solution builds, the existing 107 tests
 pass and its live check works. Agents build with `--artifacts-path .artifacts/<agent>` and do not commit. The lead
-reviews and commits each node. Repo content is in English, and the work is logged in `D:\Git\LOG.md`.
+reviews and commits each node. Repo content is in English.
 
 ## Team
 | Agent | Model | Role | Nodes |

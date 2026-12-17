@@ -29,7 +29,7 @@ Iteration of 2026-12-16 (5-minute timebox). Hypotheses, not validated with buyer
 4. **Flip the tile (30 s).** The back shows the recipe in plain language; "change the threshold to 5 days" by talking.
 5. **From user to product (1 min).** The tile used by many people becomes a pull request: the developer sees a small,
    reviewable spec, not generated code. Point: *IT keeps control and the backlog shrinks.*
-6. **PL/EN switch and a local model (30 s).** The same in English; the copilot runs locally: *data does not leave the company.*
+6. **PL/EN switch and a local model (30 s).** The same in English; with a locally hosted model (not set up yet; the default opencode models are remote): *data does not leave the company.*
 7. **Close with numbers (1 min)**: see Proof points.
 
 **Update (anchors):** open the demo in a list the buyer recognises, not on the board: ✨ on Ewa's row
@@ -41,7 +41,7 @@ two tables. Then paste an e-mail signature into "Wklej i wypełnij". "Business l
 
 ## What must look good (demo build priorities)
 
-1. **Speed:** an answer in under 5 s (local model now 3–8 s); show progress ("I am reading the leave data you can see…").
+1. **Speed:** an answer in under 5 s (now 3–8 s); show progress ("I am reading the leave data you can see…").
 2. **Tile faces**, not tables: counter, sentence, countdown, team coverage heatmap, sparkline. Tables only inside dialogs.
 3. **No empty or broken states:** realistic seeded data relative to today, starter tiles for every role, a "demo date" control.
 4. **Permission manifest and action log** visible in the UI: security sells when people can see it.
@@ -54,8 +54,8 @@ two tables. Then paste an e-mail signature into "Wklej i wypełnij". "Business l
 | Claim | Measure | Today |
 |---|---|---|
 | The copilot understands people | % of a test set of sentences (per role) giving the expected spec | 5 live sentences, all reasonable; no test set yet |
-| It cannot leak | security scenarios across the three layers, incl. validator bypass | 52 tests pass |
-| It is fast | median seconds from sentence to tile | 3–8 s (opencode, free model) |
+| It cannot leak | security scenarios across the three layers, incl. validator bypass | 107 tests pass |
+| It is fast | median seconds from sentence to tile | 3–8 s (opencode, free remote model) |
 | It saves IT time | time to a new screen: ticket vs tile | not measured (needs a pilot) |
 | It replaces exports | exports per user per week before and after | not measured (needs a pilot) |
 
@@ -67,7 +67,7 @@ two tables. Then paste an e-mail signature into "Wklej i wypełnij". "Business l
 | Bounded by the app's own ACL, per row and column | yes, enforced in the data layer | depends on setup | depends on the connector | yes, for reads |
 | Can act (email, approve) | yes, from a catalog, human-confirmed, audited | yes, built by developers | partly | no |
 | Path into the product | spec promoted by PR | separate app | none | separate reports |
-| Runs with a local model | yes | n/a | no | n/a |
+| Runs with a local model | possible, not set up yet | n/a | no | n/a |
 
 ## Packaging hypothesis
 
@@ -81,7 +81,7 @@ privacy argument; per-seat licence; IT keeps the promotion pipeline.
 |---|---|
 | "AI will do something stupid" | the AI composes, a person clicks; preview, undo, limits, log |
 | "AI will show data it should not" | the copilot only sees the role's slice; the data layer enforces the ACL even if the validator is bypassed |
-| "Our data cannot go to the cloud" | local model (opencode now; any local LLM) |
+| "Our data cannot go to the cloud" | needs a locally hosted model: not set up yet (today's opencode models are remote) |
 | "This will become shadow IT" | every tile is a reviewable spec; popular ones go through a PR into the product |
 | "Inference from dates reveals maternity leave" | known open problem; field-set sensitivity rules are on the roadmap: say it before the buyer finds it |
 
@@ -90,4 +90,4 @@ privacy argument; per-seat licence; IT keeps the promotion pipeline.
 1. Build the **action layer** (catalog, manifest, preview, undo, log) before Blazor: it is the strongest demo moment.
 2. Add a **test set of sentences** now: it is both the research measure and the main sales number.
 3. Add **leave balances** and **sales-manager tiles**: the two stories buyers recognise.
-4. Keep everything runnable offline with the local model; the demo must not depend on a cloud key.
+4. Keep everything runnable offline with the `rules` planner or a locally hosted model; the demo must not depend on a cloud key.

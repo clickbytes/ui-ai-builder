@@ -11,27 +11,82 @@ namespace Alive.Copilot;
 
 /// <summary>
 /// The copilot through a local <c>opencode</c> CLI (<c>opencode run -m &lt;model&gt; &lt;prompt&gt;</c>).
-/// The model gets everything in the prompt and runs in an empty directory, so it has nothing to
-/// browse. It answers with a plan as JSON; the first model of the list whose answer parses wins.
+/// The model gets everything in the prompt and runs in an empty directory with every tool use
+/// denied (<see cref="NoTools"/>): opencode allows everything by default, and the prompt carries
+/// text written by users. It answers with a plan as JSON; the first model of the list whose answer parses wins.
 /// As with every planner, the result is untrusted and goes through the validator.
 /// </summary>
-public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAnchorPlanner, IFormPlanner, IFormFieldFiller
+public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAnchorPlanner, IFormPlanner, IFormFieldFiller, IPlannerPrerequisite
 {
     public static readonly string[] DefaultModels =
         ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "opencode/mimo-v2.6-flash-free"];
 
-    private readonly string _exe;
+    public const string InstallCommand = "npm install -g @opencode/cli";
+    public const string InstallUrl = "https://opencode.ai/docs/";
+
+    /// <summary>
+    /// Denies every tool use. The tools are still listed, scoped to a resource that does not exist,
+    /// because the free models refuse a request without tools.
+    /// </summary>
+    public const string NoTools = """
+        {
+          "$schema": "https://opencode.ai/config.json",
+          "permissions": [
+            { "action": "*", "resource": "*", "effect": "deny" },
+            { "action": "shell", "resource": "alive-nothing", "effect": "allow" },
+            { "action": "read", "resource": "alive-nothing", "effect": "allow" },
+            { "action": "edit", "resource": "alive-nothing", "effect": "allow" },
+            { "action": "glob", "resource": "alive-nothing", "effect": "allow" },
+            { "action": "grep", "resource": "alive-nothing", "effect": "allow" }
+          ]
+        }
+        """;
+
+    private readonly string? _path;
+    private readonly Lock _gate = new();
+    private volatile string? _exe;
     private readonly IReadOnlyList<string> _models;
     private readonly TimeSpan _timeout;
 
     public OpenCodePlanner(string? path = null, IReadOnlyList<string>? models = null, TimeSpan? timeout = null)
     {
-        _exe = ResolveExecutable(path) ?? throw new PlannerException("opencode nie został znaleziony (PATH albo ustawienie opencode.path)");
+        _path = path;
         _models = models is { Count: > 0 } ? models : DefaultModels;
         _timeout = timeout ?? TimeSpan.FromSeconds(120);
     }
 
     public string Name => $"opencode:{_models[0]}";
+
+    /// <summary>Installed means: the executable is found and <c>opencode --version</c> succeeds.</summary>
+    public PrerequisiteStatus Check()
+    {
+        if (_exe is null)
+            lock (_gate)
+                if (_exe is null && ResolveExecutable(_path) is { } found && Answers(found)) _exe = found;
+        return new PrerequisiteStatus(_exe is not null, "opencode", InstallCommand, InstallUrl);
+    }
+
+    private static bool Answers(string exe)
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+            UseShellExecute = false, CreateNoWindow = true,
+        };
+        psi.ArgumentList.Add("--version");
+        try
+        {
+            using var process = Process.Start(psi);
+            if (process is null) return false;
+            process.StandardInput.Close();
+            _ = process.StandardOutput.ReadToEndAsync();
+            _ = process.StandardError.ReadToEndAsync();
+            if (process.WaitForExit(TimeSpan.FromSeconds(15))) return process.ExitCode == 0;
+            process.Kill(entireProcessTree: true);
+            return false;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return false; }
+    }
 
     public Task<JsonElement> PlanAsync(string intent, UserContext ctx, CatalogView catalog, CancellationToken ct = default) =>
         RunPlanAsync(Prompt(intent, catalog, ctx.English), ClaudePlanner.PlanToSpec, ct);
@@ -66,6 +121,10 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
         var empty = Directory.CreateTempSubdirectory("alive-opencode-");
         try
         {
+            // Both places: a .opencode folder higher up would override a plain opencode.json here.
+            await File.WriteAllTextAsync(Path.Combine(empty.FullName, "opencode.json"), NoTools, ct);
+            var dot = empty.CreateSubdirectory(".opencode");
+            await File.WriteAllTextAsync(Path.Combine(dot.FullName, "opencode.json"), NoTools, ct);
             // One deadline for the whole answer: a dead model must not cost the full timeout once per fallback model.
             var deadline = DateTime.UtcNow + _timeout;
             foreach (var model in _models)
@@ -144,7 +203,8 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
 
     private async Task<string> RunAsync(string model, string prompt, string cwd, TimeSpan limit, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo(_exe)
+        var exe = Check().Ready ? _exe! : throw new PlannerException("opencode nie został znaleziony (PATH albo ustawienie opencode.path)");
+        var psi = new ProcessStartInfo(exe)
         {
             WorkingDirectory = cwd,
             RedirectStandardOutput = true,
@@ -198,7 +258,7 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
     {
         var candidates = new List<string>();
         if (!string.IsNullOrWhiteSpace(configured)) candidates.Add(Environment.ExpandEnvironmentVariables(configured));
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var dir in SearchPath().Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
             foreach (var name in new[] { "opencode.exe", "opencode.cmd", "opencode" })
                 candidates.Add(Path.Combine(dir.Trim('"'), name));
 
@@ -215,6 +275,19 @@ public sealed partial class OpenCodePlanner : IViewPlanner, ITilePlanner, IAncho
             return c;
         }
         return null;
+    }
+
+    /// <summary>
+    /// The process PATH, plus on Windows the current user and machine PATH: an installer run after
+    /// the application started changes those, not this process.
+    /// </summary>
+    private static string SearchPath()
+    {
+        var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+        if (!OperatingSystem.IsWindows()) return path;
+        return string.Join(Path.PathSeparator, path,
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User),
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine));
     }
 
     private static string Tail(string s)

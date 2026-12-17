@@ -188,7 +188,7 @@ public static class ExprTypes
         {
             "and" or "or" or "concat" or "coalesce" => (1, -1),
             "not" or "isEmpty" or "upper" or "lower" or "trim" or "len" => (1, 1),
-            "eq" or "ne" or "gt" or "gte" or "lt" or "lte" or "in" or "addDays" => (2, 2),
+            "eq" or "ne" or "gt" or "gte" or "lt" or "lte" or "in" or "addDays" or "daysBetween" => (2, 2),
             "today" => (0, 0),
             "if" => (3, 3),
             "matches" => o.Rule == FormRules.DateOrder ? (2, 2) : (1, 1),
@@ -256,6 +256,9 @@ public static class ExprTypes
                     Want(0, "data", "a date", t => t is ExprType.Date or ExprType.Null);
                     Want(1, "liczba", "a number", t => t is ExprType.Number or ExprType.Null);
                     break;
+                case "daysBetween":
+                    for (var i = 0; i < 2; i++) Want(i, "data", "a date", t => t is ExprType.Date or ExprType.Null);
+                    break;
                 case "if":
                     Want(0, "tak/nie", "yes/no", B);
                     if (Unify(args[1], args[2]) is null)
@@ -288,7 +291,7 @@ public static class ExprTypes
         {
             "and" or "or" or "not" or "eq" or "ne" or "gt" or "gte" or "lt" or "lte" or "in" or "isEmpty" or "matches" => ExprType.Bool,
             "concat" or "upper" or "lower" or "trim" => ExprType.Text,
-            "len" => ExprType.Number,
+            "len" or "daysBetween" => ExprType.Number,
             "today" or "addDays" => ExprType.Date,
             _ => fallback,
         };

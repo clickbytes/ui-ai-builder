@@ -88,7 +88,7 @@ public sealed class Contact
 
 public static class AddressKinds
 {
-    public const string Correspondence = "correspondence", Billing = "billing", Delivery = "delivery";
+    public const string Correspondence = "correspondence", Billing = "billing", Delivery = "delivery", Alternative = "alternative";
 }
 
 /// <summary>An address of a customer, optionally of one of its contacts (e.g. the warehouse of a delivery).</summary>

@@ -51,6 +51,24 @@ rules again on save and is the only authority. The client's computed values are 
 `Contact` (person at a customer: name, email, phone, role, customer), `Address` (kind: correspondence, billing,
 delivery; street, postal code, city, country; owner: a customer or a contact), `Version` on writable entities.
 
+## Lookups, picked records and quick-create (2026-12-17, docs/DIALOGS-PLAN.md)
+
+- **Lookup fields**: a foreign key in the model (`FieldMeta.Lookup`, e.g. `contacts.customerId` → `customers`) is a
+  number field the dialog shows as a search box (`GET /api/lookup/{entity}`). A write must point at a row of that
+  entity the user may read (checked in the unit of work), and the row scope check after the write still applies.
+- **Picked root** (`root.pick: true`, edit forms only): the dialog first searches for the record, then edits it. On
+  the ribbon a form "always enabled" may be a create form or a pick form; "for one row" edits the ticked row.
+- **Model computes and internal fields**: `FieldMeta.Compute` (an expression, e.g. an absence's days) is used by
+  quick-create forms and by copilot forms that leave it out; `FieldMeta.Internal` fields (an absence's status) are
+  left out of create forms. New op `daysBetween(a, b)`.
+- **Quick-create** from a record card: a create form for the related entity with the lookup back read-only and its
+  default set to the record (the server evaluates the default, whatever the client sends).
+- The ribbon copilot chooses the root from the request's words: an entity with a lookup to the screen's entity that
+  the role may create ("dodaj kontakt..." on Customers → contacts), and a pick form when a search word comes before
+  the record's name ("znajdź klienta i dodaj adres alternatywny").
+- Starters: "Nowy kontakt" and "Adres alternatywny" on the Customers ribbon, "Zgłoś urlop" on "Moje sprawy" (roles
+  that may write an absence's type: HR and admin; others request leave with the `requestAbsence` action).
+
 ## Security rules (same as views and tiles, extended to writes)
 
 - The copilot composes the form spec and may suggest values; only the user's Save writes.

@@ -9,6 +9,7 @@ using Alive.Core.Forms;
 using Alive.Core.Tiles;
 using Alive.Core.Views;
 using Alive.Crm.App;
+using Alive.Crm.Domain;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -71,20 +72,37 @@ public static class AliveServer
             app.UseStaticFiles(new StaticFileOptions { FileProvider = files });
         }
 
+        // A planner with an unmet prerequisite (opencode not installed) blocks the whole API.
+        var prerequisite = planner as IPlannerPrerequisite;
         app.Use(async (http, next) =>
         {
-            if (http.Request.Path.StartsWithSegments("/api") && !http.Request.Path.StartsWithSegments("/api/users")
+            var path = http.Request.Path;
+            if (prerequisite is not null && path.StartsWithSegments("/api")
+                && !path.StartsWithSegments("/api/setup") && !path.StartsWithSegments("/api/info")
+                && prerequisite.Check() is { Ready: false } missing)
+            {
+                http.Response.StatusCode = 503;
+                await http.Response.WriteAsJsonAsync(new { error = "setup", message = $"{missing.Tool} is not installed: {missing.Install}" });
+                return;
+            }
+            await next();
+        });
+
+        app.Use(async (http, next) =>
+        {
+            if (http.Request.Path.StartsWithSegments("/api") && !http.Request.Path.StartsWithSegments("/api/setup") && !http.Request.Path.StartsWithSegments("/api/users")
                 && !http.Request.Path.StartsWithSegments("/api/info"))
             {
                 var ctx = crm.Login(http.Request.Headers["X-User"].FirstOrDefault());
                 if (ctx is null)
                 {
                     http.Response.StatusCode = 401;
-                    await http.Response.WriteAsJsonAsync(new { error = "unauthorized", message = "nieznany użytkownik (nagłówek X-User)" });
+                    await http.Response.WriteAsJsonAsync(new { error = "unauthorized", message = "unknown user (X-User header)" });
                     return;
                 }
-                var lang = http.Request.Headers["X-Lang"].FirstOrDefault() == "en" ? "en" : "pl";
-                http.Items[typeof(UserContext)] = ctx with { Language = lang };
+                var lang = http.Request.Headers["X-Lang"].FirstOrDefault() == "pl" ? "pl" : "en"; // English by default
+                var localized = ctx with { Language = lang };
+                http.Items[typeof(UserContext)] = localized with { DisplayName = crm.Data.Schema.Text.L(ctx.DisplayName, localized) };
             }
             await next();
         });
@@ -96,7 +114,9 @@ public static class AliveServer
         TilesApi.Map(app.MapGroup("/api"), crm, planner as ITilePlanner ?? new RuleBasedPlanner(), tileStore, User);
         var formStore = new FormStore(options.ViewsFile is { } formsAt
             ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(formsAt))!, "forms.json") : null);
-        var seedForms = FormsApi.Map(app.MapGroup("/api"), crm, formStore, User);
+        var quickForms = new QuickForms();
+        var seedForms = FormsApi.Map(app.MapGroup("/api"), crm, formStore, quickForms, User);
+        RecordsApi.Map(app.MapGroup("/api"), crm, quickForms, User);
         FormsCopilotApi.Map(app.MapGroup("/api"), crm, planner, formStore, User);
         FormsStepsApi.Map(app.MapGroup("/api"), crm, formStore, User);
         FormsAuditApi.Map(app.MapGroup("/api"), crm, new AuditLog(options.ViewsFile is { } auditAt
@@ -112,23 +132,30 @@ public static class AliveServer
     {
         var api = app.MapGroup("/api");
 
+        api.MapGet("/setup", () => (planner as IPlannerPrerequisite)?.Check() ?? new PrerequisiteStatus(true, planner.Name, "", ""));
+
         api.MapGet("/info", () => new { app = "Alive micro-CRM", frontend = options.FrontendName, planner = planner.Name, today = crm.Today });
 
-        api.MapGet("/users", () => crm.Users.Select(u => new
+        api.MapGet("/users", (HttpContext http) =>
         {
-            u.Login, u.DisplayName, u.Role, roleLabel = crm.Acl.Role(u.Role)?.Label ?? u.Role,
-        }));
+            // Before a user is chosen there is no context: the language comes from the header (English by default).
+            var lang = new UserContext(0, "", "", "", 0, 0, http.Request.Headers["X-Lang"].FirstOrDefault() == "pl" ? "pl" : "en");
+            return crm.Users.Select(u => new
+            {
+                u.Login, DisplayName = CrmModel.Schema.Text.L(u.DisplayName, lang), u.Role, roleLabel = CrmModel.Schema.Text.L(crm.Acl.Role(u.Role)?.Label ?? u.Role, lang),
+            });
+        });
 
         api.MapGet("/me", (HttpContext http) =>
         {
             var ctx = User(http);
             return new
             {
-                user = new { ctx.Login, ctx.DisplayName, ctx.Role, roleLabel = crm.Acl.Role(ctx.Role)?.Label, ctx.EmployeeId, ctx.DepartmentId },
+                user = new { ctx.Login, ctx.DisplayName, ctx.Role, roleLabel = CrmModel.Schema.Text.L(crm.Acl.Role(ctx.Role)?.Label ?? ctx.Role, ctx), ctx.EmployeeId, ctx.DepartmentId },
                 planner = planner.Name,
                 today = crm.Today,
                 canCompose = crm.Acl.Role(ctx.Role)?.CanComposeViews ?? false,
-                screens = crm.ScreensFor(ctx).Select(s => new { s.Id, s.Spec.Title, s.Section, s.Spec.Component, actions = AllowedActions(crm, ctx, s.Actions) }),
+                screens = crm.ScreensFor(ctx).Select(s => new { s.Id, Title = CrmModel.Schema.Text.L(s.Spec.Title, ctx), s.Section, SectionLabel = CrmModel.Schema.Text.L(s.Section, ctx), s.Spec.Component, actions = AllowedActions(crm, ctx, s.Actions) }),
                 views = store.ForOwner(ctx.UserId).Select(ViewDto),
             };
         });
@@ -139,16 +166,19 @@ public static class AliveServer
         {
             var ctx = User(http);
             var screen = BuiltInScreens.Find(id) ?? throw new NotFoundException($"screen {id}");
-            if (!crm.ScreensFor(ctx).Contains(screen)) throw new AccessDeniedException($"ekran '{screen.Spec.Title}' nie jest dostępny dla tej roli");
-            return new { screen = new { screen.Id, screen.Spec.Title, screen.Section, actions = AllowedActions(crm, ctx, screen.Actions) }, spec = screen.Spec, result = Run(crm, screen.Spec, ctx, body) };
+            if (!crm.ScreensFor(ctx).Contains(screen)) throw new AccessDeniedException(TilesApi.Pick(ctx,
+                $"ekran '{screen.Spec.Title}' nie jest dostępny dla tej roli",
+                $"screen '{CrmModel.Schema.Text.L(screen.Spec.Title, ctx)}' is not available to this role"));
+            var shown = screen.Spec.Shown(CrmModel.Schema.Text, ctx);
+            return new { screen = new { screen.Id, shown.Title, screen.Section, actions = AllowedActions(crm, ctx, screen.Actions) }, spec = shown, result = Run(crm, screen.Spec, ctx, body) };
         });
 
         // Live views: sentence -> copilot -> validator -> draft view -> engine.
         api.MapPost("/copilot", async (CopilotRequest body, HttpContext http, CancellationToken ct) =>
         {
             var ctx = User(http);
-            if (crm.Acl.Role(ctx.Role)?.CanComposeViews != true) throw new AccessDeniedException("ta rola nie może tworzyć własnych widoków");
-            if (string.IsNullOrWhiteSpace(body.Intent) || body.Intent.Length > 500) throw new BusinessRuleException("opis widoku: 1–500 znaków");
+            if (crm.Acl.Role(ctx.Role)?.CanComposeViews != true) throw new AccessDeniedException(TilesApi.Pick(ctx, "ta rola nie może tworzyć własnych widoków", "this role may not create its own views"));
+            if (string.IsNullOrWhiteSpace(body.Intent) || body.Intent.Length > 500) throw new BusinessRuleException(TilesApi.Pick(ctx, "opis widoku: 1–500 znaków", "view description: 1–500 characters"));
             var raw = await planner.PlanAsync(body.Intent, ctx, crm.Catalog(ctx), ct);
             ViewSpec spec;
             try { spec = crm.Validator.Validate(raw, ctx); }
@@ -161,7 +191,7 @@ public static class AliveServer
         api.MapPost("/views", (CreateViewRequest body, HttpContext http) =>
         {
             var ctx = User(http);
-            if (crm.Acl.Role(ctx.Role)?.CanComposeViews != true) throw new AccessDeniedException("ta rola nie może tworzyć własnych widoków");
+            if (crm.Acl.Role(ctx.Role)?.CanComposeViews != true) throw new AccessDeniedException(TilesApi.Pick(ctx, "ta rola nie może tworzyć własnych widoków", "this role may not create its own views"));
             var spec = crm.Validator.Validate(body.Spec, ctx);
             var view = store.Add(ctx.UserId, body.Intent ?? spec.Title, spec, "manual", crm.Clock.GetUtcNow());
             return Results.Ok(new { view = ViewDto(view), spec, result = Run(crm, spec, ctx, null) });
@@ -184,7 +214,7 @@ public static class AliveServer
             var ctx = User(http);
             Owned(store, id, ctx);
             var title = body?.Title?.Trim();
-            if (title is { Length: 0 or > 80 }) throw new BusinessRuleException("tytuł 1–80 znaków");
+            if (title is { Length: 0 or > 80 }) throw new BusinessRuleException(TilesApi.Pick(ctx, "tytuł 1–80 znaków", "title: 1–80 characters"));
             var view = store.Update(id, v => v with
             {
                 State = ViewState.Saved,
